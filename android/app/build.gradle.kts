@@ -7,12 +7,19 @@ android {
     namespace = "com.detoxos"
     compileSdk = 36
 
+    val detoxVersionCode = System.getenv("DETOXOS_VERSION_CODE")?.toIntOrNull() ?: 2
+    val detoxVersionName = System.getenv("DETOXOS_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.3"
+    val keystorePath = System.getenv("DETOXOS_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val keystorePassword = System.getenv("DETOXOS_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val keyAliasName = System.getenv("DETOXOS_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val keyPasswordValue = System.getenv("DETOXOS_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
     defaultConfig {
         applicationId = "com.detoxos"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = detoxVersionCode
+        versionName = detoxVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -21,9 +28,23 @@ android {
         }
     }
 
+    signingConfigs {
+        if (keystorePath != null && file(keystorePath).exists() &&
+            keystorePassword != null && keyAliasName != null && keyPasswordValue != null
+        ) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

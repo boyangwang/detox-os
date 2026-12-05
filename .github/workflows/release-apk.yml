@@ -47,13 +47,36 @@ jobs:
 
       - name: Run Android unit + Robolectric tests and assemble APK
         working-directory: android
+        env:
+          DETOXOS_KEYSTORE_B64: ${{ secrets.DETOXOS_KEYSTORE_B64 }}
+          DETOXOS_KEYSTORE_PASSWORD: ${{ secrets.DETOXOS_KEYSTORE_PASSWORD }}
+          DETOXOS_KEY_ALIAS: ${{ secrets.DETOXOS_KEY_ALIAS }}
+          DETOXOS_KEY_PASSWORD: ${{ secrets.DETOXOS_KEY_PASSWORD }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug --no-daemon
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="$INPUT_TAG"
+          fi
+          export DETOXOS_VERSION_NAME="${TAG#v}"
+          export DETOXOS_VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          if [ -n "$DETOXOS_KEYSTORE_B64" ]; then
+            export DETOXOS_KEYSTORE_PATH="${{ runner.temp }}/detoxos-release.p12"
+            printf '%s' "$DETOXOS_KEYSTORE_B64" | base64 --decode > "$DETOXOS_KEYSTORE_PATH"
+            ./gradlew testDebugUnitTest assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../detoxos-arm64-v8a.apk
+            rm -f "$DETOXOS_KEYSTORE_PATH"
+          else
+            ./gradlew testDebugUnitTest assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../detoxos-arm64-v8a.apk
+          fi
 
       - name: Stage arm64-v8a APK
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk detoxos-arm64-v8a.apk
           ls -lh detoxos-arm64-v8a.apk
 
       - name: Upload workflow build artifact
