@@ -6,6 +6,7 @@ import android.content.Context
 import android.view.accessibility.AccessibilityEvent
 import androidx.test.core.app.ApplicationProvider
 import com.detoxos.dpc.DetoxGuardService
+import com.detoxos.dpc.UtilityResolver
 import com.detoxos.model.DetoxPolicy
 import com.detoxos.storage.PolicyStore
 import com.detoxos.ui.LauncherActivity
