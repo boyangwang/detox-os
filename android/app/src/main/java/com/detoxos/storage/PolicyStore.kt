@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.detoxos.model.DetoxPolicy
 import org.json.JSONArray
+import org.json.JSONObject
 
 class PolicyStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -58,12 +59,41 @@ class PolicyStore(context: Context) {
         prefs.edit().putString(KEY_HIDDEN_PACKAGES, arr.toString()).apply()
     }
 
+    fun getLastActivatedMap(): Map<String, Long> {
+        val raw = prefs.getString(KEY_LAST_ACTIVATED_MS, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val ts = obj.optLong(key, 0L)
+                    if (key.isNotBlank() && ts > 0L) {
+                        put(key, ts)
+                    }
+                }
+            }
+        }.getOrElse { emptyMap() }
+    }
+
+    fun recordActivated(key: String, timestampMs: Long = System.currentTimeMillis()) {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) return
+        val updated = getLastActivatedMap().toMutableMap()
+        val currentMax = updated.values.maxOrNull() ?: 0L
+        updated[trimmed] = maxOf(timestampMs, currentMax + 1L)
+        val obj = JSONObject()
+        updated.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(KEY_LAST_ACTIVATED_MS, obj.toString()).apply()
+    }
+
     fun clearAllOnUnprovision() {
         prefs.edit()
             .remove(KEY_IS_LOCKED)
             .remove(KEY_MAINTENANCE_UNTIL_MS)
             .remove(KEY_HIDDEN_PACKAGES)
             .remove(KEY_ADMIN_TOKEN_HASH)
+            .remove(KEY_LAST_ACTIVATED_MS)
             .apply()
     }
 
@@ -74,5 +104,6 @@ class PolicyStore(context: Context) {
         private const val KEY_MAINTENANCE_UNTIL_MS = "maintenance_until_ms"
         private const val KEY_ADMIN_TOKEN_HASH = "admin_token_hash"
         private const val KEY_HIDDEN_PACKAGES = "hidden_packages"
+        private const val KEY_LAST_ACTIVATED_MS = "last_activated_ms"
     }
 }

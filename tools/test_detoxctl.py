@@ -1,7 +1,10 @@
 import json
+import ssl
+import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -221,6 +224,112 @@ class DetoxCtlTests(unittest.TestCase):
         self.assertTrue(token_path.name.endswith(".json"))
         self.assertNotIn(":", token_path.name)
         self.assertNotIn("/", token_path.name)
+
+    def test_download_release_apk_falls_back_to_curl_on_ssl_error(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = Path(tmpdir) / "detoxos.apk"
+            curl_calls: list[list[str]] = []
+
+            orig_urlopen = detoxctl.urllib.request.urlopen
+            orig_which = detoxctl.shutil.which
+            orig_run = detoxctl.subprocess.run
+            try:
+                def fake_urlopen(url, timeout=120):
+                    raise urllib.error.URLError(ssl.SSLCertVerificationError("CERTIFICATE_VERIFY_FAILED"))
+
+                def fake_which(name):
+                    return "/usr/bin/curl" if name == "curl" else None
+
+                def fake_run(cmd, check=False):
+                    curl_calls.append(cmd)
+                    out_idx = cmd.index("-o") + 1
+                    Path(cmd[out_idx]).write_bytes(b"apk-bytes")
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                detoxctl.urllib.request.urlopen = fake_urlopen
+                detoxctl.shutil.which = fake_which
+                detoxctl.subprocess.run = fake_run
+
+                result = detoxctl.download_release_apk(dest=dest, url="https://example.com/detoxos.apk")
+                self.assertEqual(result, dest)
+                self.assertEqual(dest.read_bytes(), b"apk-bytes")
+                self.assertEqual(len(curl_calls), 1)
+                self.assertNotIn("-k", curl_calls[0])
+                self.assertNotIn("--insecure", curl_calls[0])
+                self.assertEqual(curl_calls[0][:3], ["/usr/bin/curl", "-fL", "-o"])
+            finally:
+                detoxctl.urllib.request.urlopen = orig_urlopen
+                detoxctl.shutil.which = orig_which
+                detoxctl.subprocess.run = orig_run
+
+    def test_run_device_verification_reads_lock_task_from_activity_activities_fallback(self):
+        class FakeProc:
+            def __init__(self, stdout: str):
+                self.stdout = stdout
+                self.stderr = ""
+                self.returncode = 0
+
+        class Android11Client:
+            def __init__(self, leak_lark: bool = False):
+                self.leak_lark = leak_lark
+
+            def shell(self, cmd: str, check: bool = True):
+                if cmd == "dumpsys device_policy":
+                    return FakeProc(f"Device Owner: ComponentInfo{{{detoxctl.ADMIN_COMPONENT}}}\n")
+                if cmd == "dumpsys activity activities":
+                    pkgs = ["com.detoxos", detoxctl.TESLA_PACKAGE]
+                    if self.leak_lark:
+                        pkgs.append(detoxctl.LARK_PACKAGE)
+                    return FakeProc(
+                        "  LockTaskController:\n"
+                        "    mLockTaskModeState=LOCKED\n"
+                        "    mLockTaskPackages (userId:packages)=\n"
+                        f"      u0:[{', '.join(pkgs)}]\n"
+                    )
+                if "resolve-activity" in cmd and "HOME" in cmd:
+                    return FakeProc("priority=0\ncom.detoxos/.ui.LauncherActivity")
+                if cmd == "dumpsys user":
+                    return FakeProc("no_install_apps no_uninstall_apps no_safe_boot no_factory_reset")
+                if cmd == "settings get secure enabled_notification_listeners":
+                    return FakeProc(detoxctl.LISTENER_COMPONENT)
+                if cmd == "settings get secure enabled_accessibility_services":
+                    return FakeProc(detoxctl.ACCESSIBILITY_COMPONENT)
+                if cmd == "dumpsys deviceidle whitelist":
+                    return FakeProc(
+                        "\n".join([
+                            "system-excidle,com.detoxos,10001",
+                            f"user,{detoxctl.LARK_PACKAGE},10002",
+                            f"user,{detoxctl.FEISHU_PACKAGE},10003",
+                            f"user,{detoxctl.TESLA_PACKAGE},10004",
+                        ])
+                    )
+                if cmd.startswith("pm path "):
+                    pkg = cmd.split()[-1].strip("'")
+                    if pkg in ("com.detoxos", detoxctl.LARK_PACKAGE, detoxctl.FEISHU_PACKAGE, detoxctl.TESLA_PACKAGE):
+                        return FakeProc(f"package:/data/app/{pkg}/base.apk")
+                return FakeProc("")
+
+            def send_admin_command(self, command: str, string_extras=None, int_extras=None):
+                if command == "STATUS":
+                    return {"ok": True, "isLocked": True, "allowedAppCount": 9, "allowedWebsiteCount": 1}
+                if command == "SIMULATE_ALERT":
+                    pkg = (string_extras or {}).get("alert_package")
+                    channel = (string_extras or {}).get("alert_channel")
+                    cat = (string_extras or {}).get("alert_category")
+                    if channel == "im_message_default":
+                        return {"ok": True, "decision": "SUPPRESSED"}
+                    if pkg == detoxctl.LARK_PACKAGE and channel == "buzz_urgent_channel":
+                        return {"ok": True, "decision": "URGENT_BUZZ"}
+                    if pkg == detoxctl.FEISHU_PACKAGE and cat == "call":
+                        return {"ok": True, "decision": "URGENT_CALL"}
+                return {"ok": True}
+
+        passed, results = detoxctl.run_device_verification(Android11Client(leak_lark=False), "tok")
+        self.assertTrue(passed, msg=str(results))
+
+        passed_leak, leak_results = detoxctl.run_device_verification(Android11Client(leak_lark=True), "tok")
+        self.assertFalse(passed_leak)
+        self.assertTrue(any(not ok and "LockTask whitelist" in name for name, ok, _ in leak_results))
 
 
 if __name__ == "__main__":

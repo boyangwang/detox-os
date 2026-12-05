@@ -94,6 +94,9 @@ class LauncherActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshUi()
+        if (adapter.itemCount > 0) {
+            recyclerView.scrollToPosition(0)
+        }
         enforceLockTaskIfRequired()
     }
 
@@ -136,7 +139,8 @@ class LauncherActivity : AppCompatActivity() {
             resolvedUtilities = utilities,
             showUninstalledHints = !isLocked,
             isPackageInstalled = { pkg -> UtilityResolver.isPackageInstalled(packageManager, pkg) },
-            resolveAppLabel = { pkg -> resolveAppLabel(packageManager, pkg) }
+            resolveAppLabel = { pkg -> resolveAppLabel(packageManager, pkg) },
+            lastActivatedMs = store.getLastActivatedMap()
         )
         adapter.submitList(items)
         refreshAlertsBadge()
@@ -165,9 +169,13 @@ class LauncherActivity : AppCompatActivity() {
                     Toast.makeText(this, "${item.packageName} is not installed", Toast.LENGTH_SHORT).show()
                     return
                 }
+                PolicyStore(this).recordActivated(LauncherItemBuilder.appKey(item.packageName))
+                refreshUi()
                 launchPackageSafely(item.packageName, item.utilityKey)
             }
             is LauncherItem.WebsiteEntry -> {
+                PolicyStore(this).recordActivated(LauncherItemBuilder.websiteKey(item.site))
+                refreshUi()
                 val intent = Intent(this, LockedBrowserActivity::class.java).apply {
                     putExtra(LockedBrowserActivity.EXTRA_SITE_LABEL, item.site.label)
                     putExtra(LockedBrowserActivity.EXTRA_START_URL, item.site.url)

@@ -106,4 +106,40 @@ class LauncherItemBuilderTest {
         assertFalse(fitnessHint!!.installed)
         assertTrue(fitnessHint.label.endsWith("(not installed)"))
     }
+
+    @Test
+    fun sortsRecentlyActivatedAppsUtilitiesAndWebsitesToTop() {
+        val installed = setOf(
+            "com.teslamotors.tesla",
+            "com.openai.chatgpt",
+            "com.anthropic.claude"
+        )
+        val site = fullUserPolicy.allowedWebsites.first()
+        val lastActivated = mapOf(
+            LauncherItemBuilder.appKey("com.anthropic.claude") to 300L,
+            LauncherItemBuilder.websiteKey(site) to 200L,
+            LauncherItemBuilder.appKey("com.android.camera") to 100L
+        )
+
+        val items = LauncherItemBuilder.build(
+            policy = fullUserPolicy,
+            resolvedUtilities = utilities,
+            showUninstalledHints = false,
+            isPackageInstalled = { it in installed },
+            resolveAppLabel = { null },
+            lastActivatedMs = lastActivated
+        )
+
+        val labels = items.mapNotNull {
+            when (it) {
+                is LauncherItem.AppEntry -> it.label
+                is LauncherItem.WebsiteEntry -> it.site.label
+                is LauncherItem.SectionHeader -> null
+            }
+        }
+        assertEquals(listOf("Claude", "REKOOP Asia", "Camera"), labels.take(3))
+        // Unactivated items preserve their original relative order after promoted items
+        val remaining = labels.drop(3)
+        assertEquals(listOf("Phone", "Messages", "Calculator", "Contacts", "Maps", "Tesla", "ChatGPT"), remaining)
+    }
 }

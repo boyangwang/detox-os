@@ -161,6 +161,34 @@ class DetoxLauncherAndAlertUiTest {
         assertEquals(View.VISIBLE, historyActivity.findViewById<TextView>(R.id.txt_alerts_empty).visibility)
     }
 
+    @Test
+    fun tappingLauncherItemsPushesLastActivatedToTop() {
+        val controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
+        val activity = controller.get()
+        val recycler = activity.findViewById<RecyclerView>(R.id.recycler_launcher)
+        layoutRecycler(recycler)
+
+        findRowContaining(recycler, "Tesla")!!.performClick()
+        layoutRecycler(recycler)
+        findRowContaining(recycler, "Claude")!!.performClick()
+        layoutRecycler(recycler)
+
+        var rowTitles = (0 until recycler.childCount).mapNotNull { idx ->
+            recycler.getChildAt(idx).findViewById<TextView?>(R.id.txt_item_title)?.text?.toString()
+        }
+        assertEquals("Claude", rowTitles[0])
+        assertEquals("Tesla", rowTitles[1])
+
+        findRowContaining(recycler, "REKOOP Asia")!!.performClick()
+        layoutRecycler(recycler)
+        rowTitles = (0 until recycler.childCount).mapNotNull { idx ->
+            recycler.getChildAt(idx).findViewById<TextView?>(R.id.txt_item_title)?.text?.toString()
+        }
+        assertEquals("REKOOP Asia", rowTitles[0])
+        assertEquals("Claude", rowTitles[1])
+        assertEquals("Tesla", rowTitles[2])
+    }
+
     private fun layoutRecycler(rv: RecyclerView) {
         rv.measure(
             View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),

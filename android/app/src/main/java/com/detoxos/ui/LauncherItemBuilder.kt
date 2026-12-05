@@ -18,22 +18,27 @@ sealed class LauncherItem {
 
 object LauncherItemBuilder {
 
+    fun appKey(packageName: String): String = "app:$packageName"
+
+    fun websiteKey(site: AllowedWebsite): String = "web:${site.id.ifBlank { site.url }}"
+
     fun build(
         policy: DetoxPolicy,
         resolvedUtilities: List<ResolvedUtility>,
         showUninstalledHints: Boolean,
         isPackageInstalled: (String) -> Boolean,
-        resolveAppLabel: (String) -> String?
+        resolveAppLabel: (String) -> String?,
+        lastActivatedMs: Map<String, Long> = emptyMap()
     ): List<LauncherItem> {
-        val items = mutableListOf<LauncherItem>()
         val seenPackages = mutableSetOf<String>()
         val notificationOnlyPackages = policy.notificationOnlyApps.mapTo(mutableSetOf()) { it.packageName }
+        val appEntries = mutableListOf<LauncherItem.AppEntry>()
 
         // 1. Essential Utilities
         for (util in resolvedUtilities) {
             if (util.packageName in notificationOnlyPackages) continue
             if (seenPackages.add(util.packageName)) {
-                items.add(
+                appEntries.add(
                     LauncherItem.AppEntry(
                         label = util.label,
                         packageName = util.packageName,
@@ -54,7 +59,7 @@ object LauncherItemBuilder {
             val label = app.label?.takeIf { it.isNotBlank() }
                 ?: resolveAppLabel(app.packageName)
                 ?: app.packageName
-            items.add(
+            appEntries.add(
                 LauncherItem.AppEntry(
                     label = if (installed) label else "$label (not installed)",
                     packageName = app.packageName,
@@ -64,12 +69,41 @@ object LauncherItemBuilder {
             )
         }
 
-        // 3. Allowed Websites (only when configured)
-        if (policy.allowedWebsites.isNotEmpty()) {
-            items.add(LauncherItem.SectionHeader("Web"))
-            for (site in policy.allowedWebsites) {
-                items.add(LauncherItem.WebsiteEntry(site))
+        // 3. Allowed Websites
+        val websiteEntries = policy.allowedWebsites.map { LauncherItem.WebsiteEntry(it) }
+
+        val activated = mutableListOf<Triple<LauncherItem, Long, Int>>()
+        val unactivatedApps = mutableListOf<LauncherItem.AppEntry>()
+        val unactivatedWebsites = mutableListOf<LauncherItem.WebsiteEntry>()
+        var orderIdx = 0
+
+        for (entry in appEntries) {
+            val ts = if (entry.installed) lastActivatedMs[appKey(entry.packageName)] ?: 0L else 0L
+            if (ts > 0L) {
+                activated.add(Triple(entry, ts, orderIdx++))
+            } else {
+                unactivatedApps.add(entry)
             }
+        }
+
+        for (entry in websiteEntries) {
+            val ts = lastActivatedMs[websiteKey(entry.site)] ?: 0L
+            if (ts > 0L) {
+                activated.add(Triple(entry, ts, orderIdx++))
+            } else {
+                unactivatedWebsites.add(entry)
+            }
+        }
+
+        activated.sortWith(compareByDescending<Triple<LauncherItem, Long, Int>> { it.second }.thenBy { it.third })
+
+        val items = mutableListOf<LauncherItem>()
+        activated.forEach { items.add(it.first) }
+        items.addAll(unactivatedApps)
+
+        if (unactivatedWebsites.isNotEmpty()) {
+            items.add(LauncherItem.SectionHeader("Web"))
+            items.addAll(unactivatedWebsites)
         }
 
         if (items.isEmpty()) {

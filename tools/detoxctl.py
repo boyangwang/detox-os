@@ -18,9 +18,11 @@ import posixpath
 import re
 import secrets
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -123,8 +125,21 @@ def download_release_apk(dest: Path | None = None, url: str = RELEASE_APK_URL) -
     tmp_path = target.with_suffix(".apk.tmp")
     print(f"Downloading pre-built DetoxOS APK from {url} ...")
     try:
-        with urllib.request.urlopen(url, timeout=120) as resp, open(tmp_path, "wb") as out:
-            shutil.copyfileobj(resp, out)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp, open(tmp_path, "wb") as out:
+                shutil.copyfileobj(resp, out)
+        except (ssl.SSLError, urllib.error.URLError) as exc:
+            is_ssl_cert_err = (
+                isinstance(exc, ssl.SSLError)
+                or isinstance(getattr(exc, "reason", None), ssl.SSLError)
+                or "CERTIFICATE_VERIFY_FAILED" in str(exc)
+            )
+            curl_path = shutil.which("curl")
+            if is_ssl_cert_err and curl_path:
+                print("Python SSL verification failed; falling back to system curl...")
+                subprocess.run([curl_path, "-fL", "-o", str(tmp_path), url], check=True)
+            else:
+                raise
         if tmp_path.stat().st_size == 0:
             raise RuntimeError("Downloaded APK file is empty.")
         tmp_path.replace(target)
@@ -813,11 +828,14 @@ def run_device_verification(
             home_out or "No Home activity resolved",
         ))
 
-        lock_task_match = re.search(
-            r"(?:m?LockTaskPackages[^\n]*\n(?:[ \t]+[^\n]+\n)*|m?LockTaskPackages\s*=\s*\[[^\]]*\])",
-            dpm_out,
-            flags=re.IGNORECASE,
+        lock_task_pattern = (
+            r"(?:m?LockTaskPackages(?:\s*\([^)]*\))?[^\n]*\n(?:[ \t]+[^\n]+\n)*"
+            r"|m?LockTaskPackages\s*=\s*\[[^\]]*\])"
         )
+        lock_task_match = re.search(lock_task_pattern, dpm_out, flags=re.IGNORECASE)
+        if not lock_task_match:
+            act_out = client.shell("dumpsys activity activities", check=False).stdout
+            lock_task_match = re.search(lock_task_pattern, act_out, flags=re.IGNORECASE)
         lock_task_section = lock_task_match.group(0) if lock_task_match else ""
         lock_task_has_detox = "com.detoxos" in lock_task_section
         lock_task_excludes_chat = (
