@@ -15,25 +15,43 @@
       "label": "Tesla"
     },
     {
+      "packageName": "com.innovatise.fitnessfirst",
+      "label": "Fitness First SEA"
+    },
+    {
+      "packageName": "com.flg.kubofitapp.ff",
+      "label": "Fitness First"
+    },
+    {
       "packageName": "com.openai.chatgpt",
       "label": "ChatGPT"
     },
     {
+      "packageName": "ai.x.grok",
+      "label": "Grok"
+    },
+    {
+      "packageName": "ai.x.grok.bot",
+      "label": "Grok Bot"
+    },
+    {
+      "packageName": "com.google.android.apps.bard",
+      "label": "Gemini"
+    },
+    {
       "packageName": "com.anthropic.claude",
       "label": "Claude"
+    },
+    {
+      "packageName": "com.google.android.apps.maps",
+      "label": "Google Maps"
     }
   ],
   "allowedWebsites": [
     {
-      "id": "claude-web",
-      "label": "Claude (Web)",
-      "url": "https://claude.ai",
-      "blockedTopLevelHosts": []
-    },
-    {
-      "id": "chatgpt-web",
-      "label": "ChatGPT (Web)",
-      "url": "https://chatgpt.com",
+      "id": "rekoop-asia",
+      "label": "REKOOP Asia",
+      "url": "https://www.app.rekoop.asia/",
       "blockedTopLevelHosts": []
     }
   ],

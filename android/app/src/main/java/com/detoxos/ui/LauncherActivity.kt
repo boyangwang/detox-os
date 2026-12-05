@@ -130,7 +130,14 @@ class LauncherActivity : AppCompatActivity() {
             }
         }
 
-        val items = buildLauncherItems(policy, showUninstalledHints = !isLocked)
+        val utilities = UtilityResolver.resolveUtilities(this, policy.defaultUtilities)
+        val items = LauncherItemBuilder.build(
+            policy = policy,
+            resolvedUtilities = utilities,
+            showUninstalledHints = !isLocked,
+            isPackageInstalled = { pkg -> UtilityResolver.isPackageInstalled(packageManager, pkg) },
+            resolveAppLabel = { pkg -> resolveAppLabel(packageManager, pkg) }
+        )
         adapter.submitList(items)
         refreshAlertsBadge()
     }
@@ -148,63 +155,6 @@ class LauncherActivity : AppCompatActivity() {
                 if (unread > 0) R.color.detox_alert_red else R.color.detox_text_primary
             )
         )
-    }
-
-    private fun buildLauncherItems(
-        policy: DetoxPolicy,
-        showUninstalledHints: Boolean
-    ): List<LauncherItem> {
-        val pm = packageManager
-        val items = mutableListOf<LauncherItem>()
-        val seenPackages = mutableSetOf<String>()
-
-        // 1. Essential Utilities
-        val utilities = UtilityResolver.resolveUtilities(this, policy.defaultUtilities)
-        for (util in utilities) {
-            if (seenPackages.add(util.packageName)) {
-                items.add(
-                    LauncherItem.AppEntry(
-                        label = util.label,
-                        packageName = util.packageName,
-                        utilityKey = util.key,
-                        installed = true
-                    )
-                )
-            }
-        }
-
-        // 2. User-allowed Apps
-        for (app in policy.allowedApps) {
-            if (!seenPackages.add(app.packageName)) continue
-            val installed = UtilityResolver.isPackageInstalled(pm, app.packageName)
-            if (!installed && !showUninstalledHints) continue
-
-            val label = app.label?.takeIf { it.isNotBlank() }
-                ?: resolveAppLabel(pm, app.packageName)
-                ?: app.packageName
-            items.add(
-                LauncherItem.AppEntry(
-                    label = if (installed) label else "$label (not installed)",
-                    packageName = app.packageName,
-                    utilityKey = null,
-                    installed = installed
-                )
-            )
-        }
-
-        // 3. Allowed Websites (only when configured)
-        if (policy.allowedWebsites.isNotEmpty()) {
-            items.add(LauncherItem.SectionHeader("Web"))
-            for (site in policy.allowedWebsites) {
-                items.add(LauncherItem.WebsiteEntry(site))
-            }
-        }
-
-        if (items.isEmpty()) {
-            items.add(LauncherItem.SectionHeader("No apps configured yet"))
-        }
-
-        return items
     }
 
     private fun onLauncherItemClick(item: LauncherItem) {
@@ -285,18 +235,6 @@ class LauncherActivity : AppCompatActivity() {
         if (am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) {
             runCatching { startLockTask() }
         }
-    }
-
-    sealed class LauncherItem {
-        data class SectionHeader(val title: String) : LauncherItem()
-        data class AppEntry(
-            val label: String,
-            val packageName: String,
-            val utilityKey: String?,
-            val installed: Boolean
-        ) : LauncherItem()
-
-        data class WebsiteEntry(val site: AllowedWebsite) : LauncherItem()
     }
 
     private class LauncherAdapter(

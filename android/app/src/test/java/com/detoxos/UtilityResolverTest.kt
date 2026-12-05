@@ -9,28 +9,44 @@ import org.junit.Test
 
 class UtilityResolverTest {
 
+    private val userAllowedApps = listOf(
+        AllowedApp("com.teslamotors.tesla", "Tesla"),
+        AllowedApp("com.innovatise.fitnessfirst", "Fitness First Asia"),
+        AllowedApp("com.flg.kubofitapp.ff", "Fitness First"),
+        AllowedApp("com.openai.chatgpt", "ChatGPT"),
+        AllowedApp("ai.x.grok", "Grok"),
+        AllowedApp("ai.x.grok.bot", "Grok Bot"),
+        AllowedApp("com.google.android.apps.bard", "Gemini"),
+        AllowedApp("com.anthropic.claude", "Claude"),
+        AllowedApp("com.google.android.apps.maps", "Google Maps")
+    )
+
     private val samplePolicy = DetoxPolicy.defaultPolicy().copy(
-        allowedApps = listOf(AllowedApp("com.teslamotors.tesla", "Tesla"))
+        allowedApps = userAllowedApps
     )
     private val sampleUtilities = setOf(
         "com.google.android.dialer",
         "com.google.android.apps.messaging",
         "com.android.camera",
         "com.miui.calculator",
+        "com.android.contacts",
         "com.google.android.apps.maps"
     )
 
     @Test
-    fun protectedPackagesKeepLarkFeishuPlayStoreGmsWebViewAndImeUnhidden() {
+    fun protectedPackagesKeepUserAllowlistGeminiCompanionLarkFeishuPlayStoreGmsWebViewAndImeUnhidden() {
         val protectedPkgs = UtilityResolver.buildProtectedPackages(
             policy = samplePolicy,
             resolvedUtilityPackages = sampleUtilities,
             activeImePackage = "com.google.android.inputmethod.latin"
         )
 
+        for (app in userAllowedApps) {
+            assertTrue("Expected ${app.packageName} in protectedPkgs", app.packageName in protectedPkgs)
+        }
+        assertTrue("com.google.android.googlequicksearchbox" in protectedPkgs)
         assertTrue(DetoxPolicy.LARK_INTERNATIONAL_PACKAGE in protectedPkgs)
         assertTrue(DetoxPolicy.FEISHU_PACKAGE in protectedPkgs)
-        assertTrue("com.teslamotors.tesla" in protectedPkgs)
         assertTrue("com.android.vending" in protectedPkgs)
         assertTrue("com.google.android.gms" in protectedPkgs)
         assertTrue("com.google.android.webview" in protectedPkgs)
@@ -40,7 +56,20 @@ class UtilityResolverTest {
     }
 
     @Test
-    fun lockTaskAndAccessibilityGuardBlockLarkFeishuPlayStoreSettingsAndBrowsers() {
+    fun expandRuntimeDependenciesIncludesGoogleAppOnlyWhenGeminiAllowed() {
+        val withGemini = UtilityResolver.expandRuntimeDependencies(
+            setOf("com.teslamotors.tesla", "com.google.android.apps.bard")
+        )
+        assertTrue("com.google.android.googlequicksearchbox" in withGemini)
+
+        val withoutGemini = UtilityResolver.expandRuntimeDependencies(
+            setOf("com.teslamotors.tesla", "com.openai.chatgpt")
+        )
+        assertFalse("com.google.android.googlequicksearchbox" in withoutGemini)
+    }
+
+    @Test
+    fun lockTaskAndAccessibilityGuardAllowUserAppsPlusGeminiCompanionAndBlockLarkFeishuPlayStoreSettingsAndBrowsers() {
         val lockTaskPkgs = UtilityResolver.buildLockTaskPackages(
             policy = samplePolicy,
             resolvedUtilityPackages = sampleUtilities
@@ -52,9 +81,14 @@ class UtilityResolverTest {
         )
 
         assertTrue("com.detoxos" in lockTaskPkgs)
-        assertTrue("com.teslamotors.tesla" in lockTaskPkgs)
+        for (app in userAllowedApps) {
+            assertTrue("Expected ${app.packageName} in lockTaskPkgs", app.packageName in lockTaskPkgs)
+            assertTrue("Expected ${app.packageName} in guardAllowed", app.packageName in guardAllowed)
+        }
         assertTrue("com.google.android.gms" in lockTaskPkgs)
         assertTrue("com.miui.calculator" in lockTaskPkgs)
+        assertTrue("com.google.android.googlequicksearchbox" in lockTaskPkgs)
+        assertTrue("com.google.android.googlequicksearchbox" in guardAllowed)
 
         assertFalse(DetoxPolicy.LARK_INTERNATIONAL_PACKAGE in lockTaskPkgs)
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in lockTaskPkgs)
@@ -67,7 +101,9 @@ class UtilityResolverTest {
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in guardAllowed)
         assertFalse("com.android.vending" in guardAllowed)
         assertFalse("com.android.settings" in guardAllowed)
+        assertFalse("com.android.chrome" in guardAllowed)
         assertTrue("com.android.systemui" in guardAllowed)
         assertTrue("com.google.android.inputmethod.latin" in guardAllowed)
     }
 }
+

@@ -9,11 +9,124 @@ import detoxctl  # noqa: E402
 
 
 class DetoxCtlTests(unittest.TestCase):
-    def test_example_policy_is_valid(self):
+    def test_example_policy_is_valid_and_contains_user_allowlist(self):
         example_path = Path(__file__).resolve().parent.parent / "config" / "policy.example.json"
         data = json.loads(example_path.read_text(encoding="utf-8"))
         errors = detoxctl.validate_policy_dict(data)
         self.assertEqual(errors, [])
+
+        pkg_names = {entry["packageName"] for entry in data.get("allowedApps", [])}
+        expected_pkgs = {
+            "com.teslamotors.tesla",
+            "com.innovatise.fitnessfirst",
+            "com.flg.kubofitapp.ff",
+            "com.openai.chatgpt",
+            "ai.x.grok",
+            "ai.x.grok.bot",
+            "com.google.android.apps.bard",
+            "com.anthropic.claude",
+            "com.google.android.apps.maps",
+        }
+        self.assertTrue(expected_pkgs.issubset(pkg_names))
+
+        urls = [site["url"] for site in data.get("allowedWebsites", [])]
+        self.assertEqual(urls, ["https://www.app.rekoop.asia/"])
+
+        utils = data.get("defaultUtilities", {})
+        for key in ("calculator", "camera", "sms", "phone", "contacts", "maps"):
+            self.assertTrue(utils.get(key))
+
+        notif_pkgs = {rule["packageName"] for rule in data.get("notificationOnlyApps", [])}
+        self.assertEqual(notif_pkgs, {detoxctl.LARK_PACKAGE, detoxctl.FEISHU_PACKAGE})
+
+    def test_resolve_apk_path_prefers_explicit_then_local_then_download(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            explicit_apk = tmp / "custom.apk"
+            explicit_apk.write_bytes(b"apk")
+            self.assertEqual(detoxctl.resolve_apk_path(str(explicit_apk), False), explicit_apk)
+
+            downloaded_apk = tmp / detoxctl.RELEASE_APK_FILENAME
+
+            orig_default = detoxctl.default_apk_path
+            orig_cached = detoxctl.cached_release_apk_path
+            orig_dl = detoxctl.download_release_apk
+            calls: list[bool] = []
+            try:
+                detoxctl.default_apk_path = lambda: None
+                detoxctl.cached_release_apk_path = lambda: downloaded_apk
+
+                def fake_download(dest=None, url=detoxctl.RELEASE_APK_URL):
+                    calls.append(True)
+                    target = dest or downloaded_apk
+                    target.write_bytes(b"downloaded-apk")
+                    return target
+
+                detoxctl.download_release_apk = fake_download
+                resolved = detoxctl.resolve_apk_path(None, False)
+                self.assertEqual(resolved, downloaded_apk)
+                self.assertEqual(len(calls), 1)
+            finally:
+                detoxctl.default_apk_path = orig_default
+                detoxctl.cached_release_apk_path = orig_cached
+                detoxctl.download_release_apk = orig_dl
+
+    def test_run_device_verification_checks_owner_guards_apps_and_simulated_alerts(self):
+        class FakeProc:
+            def __init__(self, stdout: str):
+                self.stdout = stdout
+                self.stderr = ""
+                self.returncode = 0
+
+        class FakeClient:
+            def __init__(self, fail_chat_suppression: bool = False):
+                self.fail_chat_suppression = fail_chat_suppression
+
+            def shell(self, cmd: str, check: bool = True):
+                if cmd == "dumpsys device_policy":
+                    return FakeProc(f"Device Owner: ComponentInfo{{{detoxctl.ADMIN_COMPONENT}}}")
+                if cmd == "settings get secure enabled_notification_listeners":
+                    return FakeProc(detoxctl.LISTENER_COMPONENT)
+                if cmd == "settings get secure enabled_accessibility_services":
+                    return FakeProc(detoxctl.ACCESSIBILITY_COMPONENT)
+                if cmd == "dumpsys deviceidle whitelist":
+                    return FakeProc(
+                        "\n".join([
+                            "system-excidle,com.detoxos,10001",
+                            f"user,{detoxctl.LARK_PACKAGE},10002",
+                            f"user,{detoxctl.FEISHU_PACKAGE},10003",
+                            f"user,{detoxctl.TESLA_PACKAGE},10004",
+                        ])
+                    )
+                if cmd.startswith("pm path "):
+                    pkg = cmd.split()[-1].strip("'")
+                    if pkg in ("com.detoxos", detoxctl.LARK_PACKAGE, detoxctl.FEISHU_PACKAGE, detoxctl.TESLA_PACKAGE):
+                        return FakeProc(f"package:/data/app/{pkg}/base.apk")
+                    return FakeProc("")
+                return FakeProc("")
+
+            def send_admin_command(self, command: str, string_extras=None, int_extras=None):
+                if command == "STATUS":
+                    return {"ok": True, "isLocked": True, "allowedAppCount": 9, "allowedWebsiteCount": 1}
+                if command == "SIMULATE_ALERT":
+                    pkg = (string_extras or {}).get("alert_package")
+                    channel = (string_extras or {}).get("alert_channel")
+                    cat = (string_extras or {}).get("alert_category")
+                    if channel == "im_message_default":
+                        decision = "URGENT_BUZZ" if self.fail_chat_suppression else "SUPPRESSED"
+                        return {"ok": True, "decision": decision}
+                    if pkg == detoxctl.LARK_PACKAGE and channel == "buzz_urgent_channel":
+                        return {"ok": True, "decision": "URGENT_BUZZ"}
+                    if pkg == detoxctl.FEISHU_PACKAGE and cat == "call":
+                        return {"ok": True, "decision": "URGENT_CALL"}
+                return {"ok": True}
+
+        passed, results = detoxctl.run_device_verification(FakeClient(), "tok")
+        self.assertTrue(passed, msg=str(results))
+
+        passed_bad, bad_results = detoxctl.run_device_verification(FakeClient(fail_chat_suppression=True), "tok")
+        self.assertFalse(passed_bad)
+        self.assertTrue(any(not ok and "Lark regular chat" in name for name, ok, _ in bad_results))
 
     def test_validate_policy_rejects_bad_url_and_bad_regex(self):
         bad = {
@@ -79,3 +192,4 @@ class DetoxCtlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

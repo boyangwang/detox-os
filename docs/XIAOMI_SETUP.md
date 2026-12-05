@@ -24,13 +24,13 @@ Android forbids setting a Device Owner if **any** Google, Mi, or work account is
 2. Run `python3 tools/detoxctl.py doctor` and confirm it reports:
    `Signed-in accounts: none (ready for Device Owner provisioning)`
 
-## 3. Provision DetoxOS (Starts in Unlocked Setup Mode)
+## 3. Provision DetoxOS (Starts in Unlocked Setup Mode, No Android SDK Needed)
 
 ```bash
-python3 tools/detoxctl.py provision --policy config/policy.json
+python3 tools/detoxctl.py provision --policy config/policy.example.json
 ```
 
-This installs DetoxOS, sets it as Device Owner, enables the Notification Listener & Accessibility Guard, exempts Lark/Feishu/Tesla from Doze battery optimization, and leaves the phone **unlocked in Setup Mode**.
+If you haven't built an APK locally, `detoxctl.py` automatically downloads the pre-built `arm64-v8a` APK from GitHub Releases, installs DetoxOS, sets it as Device Owner, enables the Notification Listener & Accessibility Guard, exempts DetoxOS/Lark/Feishu/Tesla/FitnessFirst from Doze battery optimization, pushes your allowlist, and leaves the phone **unlocked in Setup Mode**.
 
 ## 4. Xiaomi-Specific Settings for Reliable Lark/Feishu & Guard Background Operation
 
@@ -41,19 +41,18 @@ While still in Setup Mode:
    For **DetoxOS**, **Lark**, and **Feishu**:
    - Open **App info -> Autostart** -> **Enable**
    - Open **App info -> Battery saver** -> **No restrictions**
-3. Sign into **Play Store**, install & sign into **Tesla**, **Lark**, **Feishu**, and your AI apps.
+3. Sign into **Play Store**, install & sign into **Tesla**, **FitnessFirst**, **ChatGPT**, **Grok**, **Gemini**, **Claude**, **Lark**, and **Feishu** (plus verify `https://www.app.rekoop.asia/` sign-in works).
 4. Confirm in Lark & Feishu notification settings that push/VoIP notifications are enabled and **System messages / Chats** are allowed to post notifications (DetoxOS will silence regular chats and only relay Buzz & Calls).
 
-## 5. Test & Lock
+## 5. Lock & Verify
 
 ```bash
-python3 tools/detoxctl.py test-alert --app lark --type buzz
-python3 tools/detoxctl.py test-alert --app feishu --type call
-python3 tools/detoxctl.py lock --policy config/policy.json
+python3 tools/detoxctl.py lock --policy config/policy.example.json
+python3 tools/detoxctl.py verify
 ```
 
-Verify:
-- Pressing Home stays on Detox Launcher.
+`verify` checks Device Owner status, Accessibility Guard, Notification Listener, unhidden/Doze status, and simulates a Lark regular chat (expect `SUPPRESSED`), Lark Buzz (`URGENT_BUZZ`), and Feishu Call (`URGENT_CALL`). Also verify manually:
+- Pressing Home stays on Detox Launcher and only shows your utilities, allowlisted apps, and `REKOOP Asia`.
 - Opening Settings, Play Store, Chrome/Mi Browser, or Lark/Feishu UI is blocked.
 - Normal Lark/Feishu chats are silenced; Buzzes & incoming calls trigger a loud **Detox Urgent Alert** whose tap opens only the read-only alert log.
 

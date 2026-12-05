@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -35,6 +36,15 @@ DEVICE_PENDING_POLICY_PATH = "/sdcard/Android/data/com.detoxos/files/pending_pol
 
 LARK_PACKAGE = "com.larksuite.suite"
 FEISHU_PACKAGE = "com.ss.android.lark"
+TESLA_PACKAGE = "com.teslamotors.tesla"
+FITNESS_FIRST_SEA_PACKAGE = "com.innovatise.fitnessfirst"
+FITNESS_FIRST_ALT_PACKAGE = "com.flg.kubofitapp.ff"
+
+RELEASE_APK_FILENAME = "detoxos-arm64-v8a.apk"
+RELEASE_APK_URL = (
+    f"https://github.com/boyangwang/detox-os/releases/latest/download/{RELEASE_APK_FILENAME}"
+)
+
 
 
 def posix_shell_quote(value: str) -> str:
@@ -98,6 +108,52 @@ def default_apk_path() -> Path | None:
         if c.exists():
             return c
     return None
+
+
+def cached_release_apk_path() -> Path:
+    if platform.system() == "Windows":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
+        return base / "detoxos" / RELEASE_APK_FILENAME
+    return Path.home() / ".cache" / "detoxos" / RELEASE_APK_FILENAME
+
+
+def download_release_apk(dest: Path | None = None, url: str = RELEASE_APK_URL) -> Path:
+    target = dest or cached_release_apk_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_suffix(".apk.tmp")
+    print(f"Downloading pre-built DetoxOS APK from {url} ...")
+    try:
+        with urllib.request.urlopen(url, timeout=120) as resp, open(tmp_path, "wb") as out:
+            shutil.copyfileobj(resp, out)
+        if tmp_path.stat().st_size == 0:
+            raise RuntimeError("Downloaded APK file is empty.")
+        tmp_path.replace(target)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    print(f"Saved APK to {target}")
+    return target
+
+
+def resolve_apk_path(explicit_apk: str | None = None, download_release: bool = False) -> Path:
+    if explicit_apk:
+        p = Path(explicit_apk)
+        if not p.exists():
+            raise FileNotFoundError(f"Specified APK not found: {p}")
+        return p
+
+    if not download_release:
+        local = default_apk_path()
+        if local is not None and local.exists():
+            return local
+        cached = cached_release_apk_path()
+        if cached.exists() and cached.stat().st_size > 0:
+            return cached
+
+    return download_release_apk()
 
 
 def token_store_dir() -> Path:
@@ -482,11 +538,7 @@ def cmd_provision(args: argparse.Namespace) -> int:
     client = AdbClient(adb_path, args.serial)
     serial = client.resolve_serial()
 
-    apk_path = Path(args.apk) if args.apk else default_apk_path()
-    if apk_path is None or not apk_path.exists():
-        raise FileNotFoundError(
-            "DetoxOS APK not found. Build it first (`./gradlew assembleDebug`) or pass --apk <path>."
-        )
+    apk_path = resolve_apk_path(args.apk, getattr(args, "download_release", False))
 
     policy_path = Path(args.policy) if args.policy else (default_repo_root() / "config/policy.example.json")
     if not policy_path.exists():
@@ -531,7 +583,14 @@ def cmd_provision(args: argparse.Namespace) -> int:
     client.shell(f"settings put secure enabled_accessibility_services {posix_shell_quote(new_acc)}", check=False)
     client.shell("settings put secure accessibility_enabled 1", check=False)
 
-    for pkg in ("com.detoxos", LARK_PACKAGE, FEISHU_PACKAGE, "com.teslamotors.tesla"):
+    for pkg in (
+        "com.detoxos",
+        LARK_PACKAGE,
+        FEISHU_PACKAGE,
+        TESLA_PACKAGE,
+        FITNESS_FIRST_SEA_PACKAGE,
+        FITNESS_FIRST_ALT_PACKAGE,
+    ):
         client.shell(f"dumpsys deviceidle whitelist +{pkg}", check=False)
         client.shell(f"cmd appops set {pkg} RUN_ANY_IN_BACKGROUND allow", check=False)
 
@@ -699,6 +758,159 @@ def cmd_test_alert(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_device_verification(
+    client: Any,
+    token: str,
+    policy_path: Path | None = None,
+) -> tuple[bool, list[tuple[str, bool, str]]]:
+    checks: list[tuple[str, bool, str]] = []
+
+    dpm_out = client.shell("dumpsys device_policy", check=False).stdout
+    is_do = ADMIN_COMPONENT in dpm_out
+    checks.append((
+        "Device Owner active",
+        is_do,
+        ADMIN_COMPONENT if is_do else "Not active in dumpsys device_policy",
+    ))
+
+    notif_listeners = client.shell("settings get secure enabled_notification_listeners", check=False).stdout
+    has_listener = LISTENER_COMPONENT in notif_listeners
+    checks.append((
+        "Notification Listener enabled",
+        has_listener,
+        LISTENER_COMPONENT if has_listener else f"Missing in {notif_listeners.strip()!r}",
+    ))
+
+    acc_services = client.shell("settings get secure enabled_accessibility_services", check=False).stdout
+    has_acc = ACCESSIBILITY_COMPONENT in acc_services
+    checks.append((
+        "Accessibility Guard enabled",
+        has_acc,
+        ACCESSIBILITY_COMPONENT if has_acc else f"Missing in {acc_services.strip()!r}",
+    ))
+
+    status = client.send_admin_command("STATUS", string_extras={"token": token})
+    status_ok = bool(status.get("ok"))
+    checks.append((
+        "DetoxOS STATUS command",
+        status_ok,
+        f"locked={status.get('isLocked')}, apps={status.get('allowedAppCount')}, sites={status.get('allowedWebsiteCount')}",
+    ))
+
+    doze_out = client.shell("dumpsys deviceidle whitelist", check=False).stdout
+    important_pkgs: list[str] = [
+        "com.detoxos",
+        LARK_PACKAGE,
+        FEISHU_PACKAGE,
+        TESLA_PACKAGE,
+        FITNESS_FIRST_SEA_PACKAGE,
+        FITNESS_FIRST_ALT_PACKAGE,
+    ]
+    if policy_path is not None and policy_path.exists():
+        policy_data = json.loads(policy_path.read_text(encoding="utf-8"))
+        for entry in policy_data.get("allowedApps", []):
+            pkg = entry.get("packageName")
+            if isinstance(pkg, str) and pkg not in important_pkgs:
+                important_pkgs.append(pkg)
+
+    for pkg in ("com.detoxos", LARK_PACKAGE, FEISHU_PACKAGE):
+        pm_out = client.shell(f"pm path {posix_shell_quote(pkg)}", check=False).stdout.strip()
+        installed = pm_out.startswith("package:")
+        checks.append((
+            f"Package installed & unhidden ({pkg})",
+            installed,
+            pm_out.splitlines()[0] if installed else "Not installed or hidden",
+        ))
+        if installed:
+            in_doze = pkg in doze_out
+            checks.append((
+                f"Doze background exemption ({pkg})",
+                in_doze,
+                "Exempted" if in_doze else "Not in deviceidle whitelist",
+            ))
+
+    for pkg in important_pkgs:
+        if pkg in ("com.detoxos", LARK_PACKAGE, FEISHU_PACKAGE):
+            continue
+        pm_out = client.shell(f"pm path {posix_shell_quote(pkg)}", check=False).stdout.strip()
+        if pm_out.startswith("package:") and pkg in (
+            TESLA_PACKAGE,
+            FITNESS_FIRST_SEA_PACKAGE,
+            FITNESS_FIRST_ALT_PACKAGE,
+        ):
+            in_doze = pkg in doze_out
+            checks.append((
+                f"Doze background exemption ({pkg})",
+                in_doze,
+                "Exempted" if in_doze else "Not in deviceidle whitelist",
+            ))
+
+    sim_cases = [
+        (
+            "Lark regular chat is SUPPRESSED",
+            {
+                "token": token,
+                "alert_package": LARK_PACKAGE,
+                "alert_channel": "im_message_default",
+                "alert_category": "msg",
+                "alert_title": "Verification Chat",
+                "alert_body": "Please review this doc later",
+            },
+            "SUPPRESSED",
+        ),
+        (
+            "Lark Buzz triggers URGENT_BUZZ",
+            {
+                "token": token,
+                "alert_package": LARK_PACKAGE,
+                "alert_channel": "buzz_urgent_channel",
+                "alert_category": "msg",
+                "alert_title": "Verification Buzz",
+                "alert_body": "Urgent Buzz test alert",
+            },
+            "URGENT_BUZZ",
+        ),
+        (
+            "Feishu Call triggers URGENT_CALL",
+            {
+                "token": token,
+                "alert_package": FEISHU_PACKAGE,
+                "alert_channel": "voip_call_channel",
+                "alert_category": "call",
+                "alert_title": "Verification Call",
+                "alert_body": "Incoming voice call",
+            },
+            "URGENT_CALL",
+        ),
+    ]
+    for label, extras, expected_decision in sim_cases:
+        res = client.send_admin_command("SIMULATE_ALERT", string_extras=extras)
+        actual = res.get("decision")
+        checks.append((
+            label,
+            bool(res.get("ok")) and actual == expected_decision,
+            f"decision={actual} (expected {expected_decision})",
+        ))
+
+    all_passed = all(ok for _, ok, _ in checks)
+    return all_passed, checks
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    adb_path = find_adb(args.adb)
+    client = AdbClient(adb_path, args.serial)
+    serial = client.resolve_serial()
+    token = load_device_token(serial)
+    policy_path = Path(args.policy) if args.policy else (default_repo_root() / "config/policy.example.json")
+
+    passed, results = run_device_verification(client, token, policy_path=policy_path)
+    print(f"DetoxOS Verification Report ({serial}):")
+    for name, ok, detail in results:
+        tag = "PASS" if ok else "FAIL"
+        print(f"  [{tag}] {name}: {detail}")
+    return 0 if passed else 1
+
+
 def cmd_unprovision(args: argparse.Namespace) -> int:
     adb_path = find_adb(args.adb)
     client = AdbClient(adb_path, args.serial)
@@ -732,6 +944,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_prov = sub.add_parser("provision", help="Install DetoxOS APK, set Device Owner, and push initial policy")
     p_prov.add_argument("--apk", help="Path to DetoxOS APK")
+    p_prov.add_argument(
+        "--download-release",
+        action="store_true",
+        help="Force downloading the pre-built APK from GitHub Releases",
+    )
     p_prov.add_argument("--policy", help="Path to policy JSON (defaults to config/policy.example.json)")
     p_prov.add_argument("--lock-now", action="store_true", help="Lock immediately instead of starting in Setup Mode")
     p_prov.set_defaults(func=cmd_provision)
@@ -760,6 +977,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--channel", default=None)
     p_test.set_defaults(func=cmd_test_alert)
 
+    p_verify = sub.add_parser(
+        "verify",
+        help="Run live device checks (Device Owner, Accessibility Guard, Notification Listener, Buzz/Call simulation)",
+    )
+    p_verify.add_argument("--policy", help="Optional policy JSON to inspect installed allowlist entries")
+    p_verify.set_defaults(func=cmd_verify)
+
     p_unprov = sub.add_parser("unprovision", help="Restore all hidden apps and cleanly remove Device Owner")
     p_unprov.set_defaults(func=cmd_unprovision)
 
@@ -778,3 +1002,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

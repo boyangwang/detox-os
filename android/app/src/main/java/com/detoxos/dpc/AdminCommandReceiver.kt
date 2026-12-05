@@ -23,11 +23,19 @@ import java.util.UUID
 class AdminCommandReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        val (code, data) = executeForResult(context, intent)
+        if (isOrderedBroadcast) {
+            resultCode = code
+            resultData = data
+        }
+    }
+
+    internal fun executeForResult(context: Context, intent: Intent): Pair<Int, String> {
         val store = PolicyStore(context)
         val cmd = intent.getStringExtra(EXTRA_COMMAND)?.trim().orEmpty()
         Log.i(TAG, "Received admin command: $cmd")
 
-        when (cmd) {
+        return when (cmd) {
             CMD_INIT_TOKEN -> handleInitToken(store, intent)
             CMD_STATUS -> handleStatus(context, store, intent)
             CMD_APPLY_POLICY -> withAuth(store, intent) { handleApplyPolicy(context, store, intent, lockAfter = false) }
@@ -37,30 +45,27 @@ class AdminCommandReceiver : BroadcastReceiver() {
             CMD_UNPROVISION -> withAuth(store, intent) { handleUnprovision(context) }
             CMD_INSPECT_NOTIFICATIONS -> withAuth(store, intent) { handleInspectNotifications(context) }
             CMD_SIMULATE_ALERT -> withAuth(store, intent) { handleSimulateAlert(context, store, intent) }
-            else -> finishWith(Activity.RESULT_CANCELED, """{"ok":false,"error":"unknown_command"}""")
+            else -> Activity.RESULT_CANCELED to """{"ok":false,"error":"unknown_command"}"""
         }
     }
 
-    private fun handleInitToken(store: PolicyStore, intent: Intent) {
+    private fun handleInitToken(store: PolicyStore, intent: Intent): Pair<Int, String> {
         val tokenHash = intent.getStringExtra(EXTRA_TOKEN_HASH)?.trim()?.lowercase()
         if (tokenHash.isNullOrBlank() || tokenHash.length != 64 || !tokenHash.all { it in '0'..'9' || it in 'a'..'f' }) {
-            finishWith(Activity.RESULT_CANCELED, """{"ok":false,"error":"invalid_token_hash"}""")
-            return
+            return Activity.RESULT_CANCELED to """{"ok":false,"error":"invalid_token_hash"}"""
         }
         val existingHash = store.getAdminTokenHash()
         if (!existingHash.isNullOrBlank()) {
             val currentToken = intent.getStringExtra(EXTRA_TOKEN)
             if (!AdminAuth.verifyToken(currentToken, existingHash)) {
-                finishWith(Activity.RESULT_CANCELED, """{"ok":false,"error":"token_already_initialized"}""")
-                return
+                return Activity.RESULT_CANCELED to """{"ok":false,"error":"token_already_initialized"}"""
             }
         }
         store.setAdminTokenHash(tokenHash)
-        finishWith(Activity.RESULT_OK, """{"ok":true,"message":"token_initialized"}""")
+        return Activity.RESULT_OK to """{"ok":true,"message":"token_initialized"}"""
     }
 
-    private fun handleStatus(context: Context, store: PolicyStore, intent: Intent) {
-        // Basic non-sensitive status for detoxctl doctor
+    private fun handleStatus(context: Context, store: PolicyStore, intent: Intent): Pair<Int, String> {
         val policy = store.getPolicy()
         val obj = JSONObject().apply {
             put("ok", true)
@@ -75,7 +80,7 @@ class AdminCommandReceiver : BroadcastReceiver() {
             put("notificationOnlyAppCount", policy.notificationOnlyApps.size)
             put("alertCount", AlertHistoryStore(context).getAlerts().size)
         }
-        finishWith(Activity.RESULT_OK, obj.toString())
+        return Activity.RESULT_OK to obj.toString()
     }
 
     private fun handleApplyPolicy(
@@ -83,33 +88,29 @@ class AdminCommandReceiver : BroadcastReceiver() {
         store: PolicyStore,
         intent: Intent,
         lockAfter: Boolean
-    ) {
+    ): Pair<Int, String> {
         val policyFile = resolvePendingPolicyFile(context, intent)
         if (policyFile == null || !policyFile.exists()) {
-            finishWith(Activity.RESULT_CANCELED, """{"ok":false,"error":"pending_policy_file_missing"}""")
-            return
+            return Activity.RESULT_CANCELED to """{"ok":false,"error":"pending_policy_file_missing"}"""
         }
 
         val rawBytes = runCatching { policyFile.readBytes() }.getOrElse {
-            finishWith(Activity.RESULT_CANCELED, """{"ok":false,"error":"cannot_read_policy"}""")
-            return
+            return Activity.RESULT_CANCELED to """{"ok":false,"error":"cannot_read_policy"}"""
         }
 
         val expectedSha = intent.getStringExtra(EXTRA_POLICY_SHA256)?.trim()?.lowercase()
         if (!expectedSha.isNullOrBlank()) {
             val actualSha = AdminAuth.sha256Hex(rawBytes)
             if (!AdminAuth.constantTimeEquals(actualSha, expectedSha)) {
-                finishWith(Activity.RESULT_CANCELED, """{"ok":false,"error":"policy_checksum_mismatch"}""")
-                return
+                return Activity.RESULT_CANCELED to """{"ok":false,"error":"policy_checksum_mismatch"}"""
             }
         }
 
         val policy = runCatching { DetoxPolicy.fromJsonString(rawBytes.decodeToString()) }.getOrElse { err ->
-            finishWith(Activity.RESULT_CANCELED, JSONObject().apply {
+            return Activity.RESULT_CANCELED to JSONObject().apply {
                 put("ok", false)
                 put("error", "invalid_policy_json: ${err.message}")
-            }.toString())
-            return
+            }.toString()
         }
 
         store.savePolicy(policy)
@@ -117,83 +118,81 @@ class AdminCommandReceiver : BroadcastReceiver() {
 
         if (lockAfter || store.isLocked()) {
             val res = PolicyEnforcer.applyLock(context, policy)
-            if (res.isSuccess) {
+            return if (res.isSuccess) {
                 bringLauncherToFront(context)
-                finishWith(Activity.RESULT_OK, JSONObject().apply {
+                Activity.RESULT_OK to JSONObject().apply {
                     put("ok", true)
                     put("locked", true)
                     put("message", res.getOrNull())
-                }.toString())
+                }.toString()
             } else {
-                finishWith(Activity.RESULT_CANCELED, JSONObject().apply {
+                Activity.RESULT_CANCELED to JSONObject().apply {
                     put("ok", false)
                     put("error", res.exceptionOrNull()?.message ?: "lock_failed")
-                }.toString())
+                }.toString()
             }
-        } else {
-            finishWith(Activity.RESULT_OK, """{"ok":true,"locked":false,"message":"policy_saved_in_maintenance"}""")
         }
+        return Activity.RESULT_OK to """{"ok":true,"locked":false,"message":"policy_saved_in_maintenance"}"""
     }
 
-    private fun handleLock(context: Context, store: PolicyStore, intent: Intent) {
+    private fun handleLock(context: Context, store: PolicyStore, intent: Intent): Pair<Int, String> {
         val hasPolicyExtra = !intent.getStringExtra(EXTRA_POLICY_PATH).isNullOrBlank() ||
             defaultPendingPolicyFile(context)?.exists() == true
         if (hasPolicyExtra && !intent.getStringExtra(EXTRA_POLICY_SHA256).isNullOrBlank()) {
-            handleApplyPolicy(context, store, intent, lockAfter = true)
-            return
+            return handleApplyPolicy(context, store, intent, lockAfter = true)
         }
 
         val res = PolicyEnforcer.applyLock(context, store.getPolicy())
-        if (res.isSuccess) {
+        return if (res.isSuccess) {
             bringLauncherToFront(context)
-            finishWith(Activity.RESULT_OK, JSONObject().apply {
+            Activity.RESULT_OK to JSONObject().apply {
                 put("ok", true)
                 put("locked", true)
                 put("message", res.getOrNull())
-            }.toString())
+            }.toString()
         } else {
-            finishWith(Activity.RESULT_CANCELED, JSONObject().apply {
+            Activity.RESULT_CANCELED to JSONObject().apply {
                 put("ok", false)
                 put("error", res.exceptionOrNull()?.message ?: "lock_failed")
-            }.toString())
+            }.toString()
         }
     }
 
-    private fun handleMaintenanceOn(context: Context, intent: Intent) {
+    private fun handleMaintenanceOn(context: Context, intent: Intent): Pair<Int, String> {
         val minutes = intent.getIntExtra(EXTRA_MINUTES, 20).coerceAtLeast(0)
         val res = PolicyEnforcer.enterMaintenanceMode(context, minutes)
-        if (res.isSuccess) {
+        return if (res.isSuccess) {
             bringLauncherToFront(context)
-            finishWith(Activity.RESULT_OK, JSONObject().apply {
+            Activity.RESULT_OK to JSONObject().apply {
                 put("ok", true)
                 put("locked", false)
                 put("minutes", minutes)
                 put("message", res.getOrNull())
-            }.toString())
+            }.toString()
         } else {
-            finishWith(Activity.RESULT_CANCELED, JSONObject().apply {
+            Activity.RESULT_CANCELED to JSONObject().apply {
                 put("ok", false)
                 put("error", res.exceptionOrNull()?.message ?: "maintenance_failed")
-            }.toString())
+            }.toString()
         }
     }
 
-    private fun handleUnprovision(context: Context) {
+    private fun handleUnprovision(context: Context): Pair<Int, String> {
         val res = PolicyEnforcer.unprovisionDeviceOwner(context)
-        if (res.isSuccess) {
-            finishWith(Activity.RESULT_OK, JSONObject().apply {
+        return if (res.isSuccess) {
+            Activity.RESULT_OK to JSONObject().apply {
                 put("ok", true)
                 put("message", res.getOrNull())
-            }.toString())
+            }.toString()
         } else {
-            finishWith(Activity.RESULT_CANCELED, JSONObject().apply {
+            Activity.RESULT_CANCELED to JSONObject().apply {
                 put("ok", false)
                 put("error", res.exceptionOrNull()?.message ?: "unprovision_failed")
-            }.toString())
+            }.toString()
         }
     }
 
-    private fun handleInspectNotifications(context: Context) {
+    private fun handleInspectNotifications(context: Context): Pair<Int, String> {
         val alertStore = AlertHistoryStore(context)
         val debugArray = JSONArray().apply {
             alertStore.getDebugEvents().forEach { put(it.toJson()) }
@@ -206,10 +205,10 @@ class AdminCommandReceiver : BroadcastReceiver() {
             put("debugEvents", debugArray)
             put("recentAlerts", alertsArray)
         }
-        finishWith(Activity.RESULT_OK, out.toString())
+        return Activity.RESULT_OK to out.toString()
     }
 
-    private fun handleSimulateAlert(context: Context, store: PolicyStore, intent: Intent) {
+    private fun handleSimulateAlert(context: Context, store: PolicyStore, intent: Intent): Pair<Int, String> {
         val pkg = intent.getStringExtra(EXTRA_ALERT_PACKAGE)?.trim().orEmpty()
             .ifEmpty { DetoxPolicy.LARK_INTERNATIONAL_PACKAGE }
         val channelId = intent.getStringExtra(EXTRA_ALERT_CHANNEL)
@@ -276,29 +275,31 @@ class AdminCommandReceiver : BroadcastReceiver() {
             if (match.rule.repostAsDetoxAlert) {
                 UrgentAlertNotifier.notifyUrgent(context, alert)
             }
-            finishWith(Activity.RESULT_OK, JSONObject().apply {
+            return Activity.RESULT_OK to JSONObject().apply {
                 put("ok", true)
                 put("decision", decisionName)
                 put("reason", reason)
                 put("alertType", alert.alertType.name)
-            }.toString())
-        } else {
-            finishWith(Activity.RESULT_OK, JSONObject().apply {
-                put("ok", true)
-                put("decision", decisionName)
-                put("reason", reason)
-            }.toString())
+            }.toString()
         }
+        return Activity.RESULT_OK to JSONObject().apply {
+            put("ok", true)
+            put("decision", decisionName)
+            put("reason", reason)
+        }.toString()
     }
 
-    private inline fun withAuth(store: PolicyStore, intent: Intent, block: () -> Unit) {
+    private inline fun withAuth(
+        store: PolicyStore,
+        intent: Intent,
+        block: () -> Pair<Int, String>
+    ): Pair<Int, String> {
         val expectedHash = store.getAdminTokenHash()
         val token = intent.getStringExtra(EXTRA_TOKEN)
         if (!AdminAuth.verifyToken(token, expectedHash)) {
-            finishWith(Activity.RESULT_CANCELED, """{"ok":false,"error":"unauthorized"}""")
-            return
+            return Activity.RESULT_CANCELED to """{"ok":false,"error":"unauthorized"}"""
         }
-        block()
+        return block()
     }
 
     private fun resolvePendingPolicyFile(context: Context, intent: Intent): File? {
@@ -322,13 +323,6 @@ class AdminCommandReceiver : BroadcastReceiver() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
             )
-        }
-    }
-
-    private fun finishWith(code: Int, jsonData: String) {
-        if (isOrderedBroadcast) {
-            resultCode = code
-            resultData = jsonData
         }
     }
 

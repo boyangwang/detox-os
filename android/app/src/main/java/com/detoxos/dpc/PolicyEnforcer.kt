@@ -56,9 +56,11 @@ object PolicyEnforcer {
         val extraIncall = UtilityResolver.resolveExtraIncallPackages(appContext)
 
         // 1. Ensure notification-only apps & allowed apps are NEVER hidden or suspended
+        val allowedSet = policy.allowedApps.mapTo(mutableSetOf()) { it.packageName }
         val ensureVisible = buildSet {
             addAll(utilityPackages)
-            policy.allowedApps.forEach { add(it.packageName) }
+            addAll(allowedSet)
+            addAll(UtilityResolver.expandRuntimeDependencies(allowedSet))
             policy.notificationOnlyApps.forEach { add(it.packageName) }
             add("com.android.vending")
             add("com.google.android.gms")

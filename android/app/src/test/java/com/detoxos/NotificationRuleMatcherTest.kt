@@ -1,6 +1,7 @@
 package com.detoxos
 
 import com.detoxos.model.DetoxPolicy
+import com.detoxos.model.NotificationOnlyAppRule
 import com.detoxos.model.UrgentAlertType
 import com.detoxos.notifications.NotificationRuleMatcher
 import org.junit.Assert.assertEquals
@@ -150,4 +151,88 @@ class NotificationRuleMatcherTest {
         )
         assertTrue(res is NotificationRuleMatcher.MatchResult.Suppress)
     }
+
+    @Test
+    fun feishuChineseVoiceOrMissedCallMatchesUrgentCall() {
+        val res = NotificationRuleMatcher.evaluate(
+            NotificationRuleMatcher.NotificationInput(
+                packageName = DetoxPolicy.FEISHU_PACKAGE,
+                channelId = "feishu_av_call",
+                channelName = "音视频通话",
+                category = "call",
+                template = null,
+                hasFullScreenIntent = false,
+                isForegroundService = false,
+                title = "李四",
+                text = "邀请你进行语音通话"
+            ),
+            rules
+        )
+        assertTrue(res is NotificationRuleMatcher.MatchResult.UrgentMatch)
+        val match = res as NotificationRuleMatcher.MatchResult.UrgentMatch
+        assertEquals(UrgentAlertType.CALL, match.alertType)
+        assertEquals("Feishu", match.rule.label)
+    }
+
+    @Test
+    fun larkDocMentionAndCalendarNoiseAreSuppressed() {
+        val res = NotificationRuleMatcher.evaluate(
+            NotificationRuleMatcher.NotificationInput(
+                packageName = DetoxPolicy.LARK_INTERNATIONAL_PACKAGE,
+                channelId = "docs_comment",
+                channelName = "Docs",
+                category = "msg",
+                template = null,
+                hasFullScreenIntent = false,
+                isForegroundService = false,
+                title = "Q4 Roadmap Doc",
+                text = "Alice mentioned you in a comment"
+            ),
+            rules
+        )
+        assertTrue(res is NotificationRuleMatcher.MatchResult.Suppress)
+    }
+
+    @Test
+    fun genericSlackRuleFollowsSameUrgentOnlyGatekeeperModel() {
+        val slackRules = listOf(
+            NotificationOnlyAppRule(
+                packageName = "com.Slack",
+                label = "Slack"
+            )
+        )
+        val normalDm = NotificationRuleMatcher.evaluate(
+            NotificationRuleMatcher.NotificationInput(
+                packageName = "com.Slack",
+                channelId = "dm_messages",
+                channelName = "Direct Messages",
+                category = "msg",
+                template = null,
+                hasFullScreenIntent = false,
+                isForegroundService = false,
+                title = "#general",
+                text = "Lunch anyone?"
+            ),
+            slackRules
+        )
+        assertTrue(normalDm is NotificationRuleMatcher.MatchResult.Suppress)
+
+        val slackHuddleCall = NotificationRuleMatcher.evaluate(
+            NotificationRuleMatcher.NotificationInput(
+                packageName = "com.Slack",
+                channelId = "huddle_call",
+                channelName = "Calls",
+                category = "call",
+                template = null,
+                hasFullScreenIntent = true,
+                isForegroundService = true,
+                title = "On-Call Huddle",
+                text = "Incoming huddle call"
+            ),
+            slackRules
+        )
+        assertTrue(slackHuddleCall is NotificationRuleMatcher.MatchResult.UrgentMatch)
+        assertEquals(UrgentAlertType.CALL, (slackHuddleCall as NotificationRuleMatcher.MatchResult.UrgentMatch).alertType)
+    }
 }
+

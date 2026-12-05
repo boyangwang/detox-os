@@ -147,19 +147,34 @@ object UtilityResolver {
         return installed
     }
 
+    val APP_RUNTIME_DEPENDENCIES: Map<String, Set<String>> = mapOf(
+        // Gemini Android app delegates assistant UI / login / query handoff to the Google App
+        "com.google.android.apps.bard" to setOf("com.google.android.googlequicksearchbox")
+    )
+
+    fun expandRuntimeDependencies(allowedPackages: Set<String>): Set<String> = buildSet {
+        for (pkg in allowedPackages) {
+            APP_RUNTIME_DEPENDENCIES[pkg]?.let { addAll(it) }
+        }
+    }
+
     fun buildProtectedPackages(
         policy: DetoxPolicy,
         resolvedUtilityPackages: Set<String>,
         activeImePackage: String?,
         extraProtected: Set<String> = emptySet()
-    ): Set<String> = buildSet {
-        addAll(CORE_SYSTEM_PROTECTED_PACKAGES)
-        addAll(resolvedUtilityPackages)
-        policy.allowedApps.forEach { add(it.packageName) }
-        policy.notificationOnlyApps.forEach { add(it.packageName) }
-        policy.lockOptions.extraSystemLockTaskPackages.forEach { add(it) }
-        activeImePackage?.takeIf { it.isNotBlank() }?.let { add(it) }
-        addAll(extraProtected)
+    ): Set<String> {
+        val allowed = policy.allowedApps.mapTo(mutableSetOf()) { it.packageName }
+        return buildSet {
+            addAll(CORE_SYSTEM_PROTECTED_PACKAGES)
+            addAll(resolvedUtilityPackages)
+            addAll(allowed)
+            addAll(expandRuntimeDependencies(allowed))
+            policy.notificationOnlyApps.forEach { add(it.packageName) }
+            policy.lockOptions.extraSystemLockTaskPackages.forEach { add(it) }
+            activeImePackage?.takeIf { it.isNotBlank() }?.let { add(it) }
+            addAll(extraProtected)
+        }
     }
 
     fun buildLockTaskPackages(
@@ -169,11 +184,13 @@ object UtilityResolver {
     ): Set<String> {
         val explicitlyAllowed = policy.allowedApps.mapTo(mutableSetOf()) { it.packageName }
         val notificationOnly = policy.notificationOnlyApps.mapTo(mutableSetOf()) { it.packageName }
+        val runtimeDeps = expandRuntimeDependencies(explicitlyAllowed)
 
         val result = mutableSetOf<String>()
         result.addAll(LOCK_TASK_SYSTEM_HELPERS)
         result.addAll(resolvedUtilityPackages)
         result.addAll(explicitlyAllowed)
+        result.addAll(runtimeDeps)
         result.addAll(policy.lockOptions.extraSystemLockTaskPackages)
         result.addAll(extraResolvedIncallPackages)
 
