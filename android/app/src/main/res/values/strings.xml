@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DetoxOS</string>
+    <string name="device_admin_description">Enforces DetoxOS digital detox allowlist, kiosk lock task mode, and app restrictions.</string>
+    <string name="notif_listener_label">DetoxOS Urgent Alert Gatekeeper</string>
+    <string name="accessibility_guard_label">DetoxOS App Guard</string>
+    <string name="accessibility_guard_description">Prevents opening non-allowlisted apps (such as Lark/Feishu UI, Play Store, or Settings) while DetoxOS is locked.</string>
+    <string name="status_not_provisioned">NOT PROVISIONED · Connect USB &amp; run detoxctl.py provision</string>
+</resources>

@@ -1,0 +1,31 @@
+# Gradle & Android build artifacts
+android/.gradle/
+android/.kotlin/
+.kotlin/
+android/build/
+android/*/build/
+android/local.properties
+android/*.iml
+android/.idea/
+android/.cxx/
+android/captures/
+android/*.apk
+android/*.aab
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Python & CLI local state
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.detoxos/
+*.device.json
+policy.local.json
+policy.json
+
+# OS files
+.DS_Store
+Thumbs.db

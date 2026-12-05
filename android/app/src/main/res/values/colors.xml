@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="detox_bg">#0B0C0E</color>
+    <color name="detox_surface">#16181D</color>
+    <color name="detox_border">#262A33</color>
+    <color name="detox_text_primary">#F2F4F7</color>
+    <color name="detox_text_secondary">#9AA0A6</color>
+    <color name="detox_alert_red">#E5484D</color>
+    <color name="detox_alert_amber">#F5A524</color>
+    <color name="detox_accent">#E5E7EB</color>
+</resources>

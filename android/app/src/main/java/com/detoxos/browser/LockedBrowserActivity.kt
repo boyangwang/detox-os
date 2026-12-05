@@ -1,0 +1,324 @@
+package com.detoxos.browser
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.ImageButton
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import com.detoxos.R
+import com.detoxos.dpc.PolicyEnforcer
+import com.detoxos.storage.PolicyStore
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
+
+class LockedBrowserActivity : AppCompatActivity() {
+
+    private lateinit var geckoView: GeckoView
+    private lateinit var popupContainer: View
+    private lateinit var popupGeckoView: GeckoView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var backButton: ImageButton
+    private lateinit var titleText: TextView
+
+    private lateinit var runtime: GeckoRuntime
+    private var mainSession: GeckoSession? = null
+    private var popupSession: GeckoSession? = null
+
+    private var startUrl: String = ""
+    private var siteLabel: String = "Web"
+    private var blockedTopLevelHosts: List<String> = emptyList()
+    private var canGoBack: Boolean = false
+
+    private var pendingIntentResult: GeckoResult<Intent>? = null
+    private val intentSenderLauncher =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            val target = pendingIntentResult
+            pendingIntentResult = null
+            if (target != null) {
+                if (result.resultCode == Activity.RESULT_OK) {
+                    target.complete(result.data)
+                } else {
+                    target.completeExceptionally(RuntimeException("Activity prompt cancelled"))
+                }
+            }
+        }
+
+    private val activityDelegate = GeckoRuntime.ActivityDelegate { pendingIntent ->
+        val result = GeckoResult<Intent>()
+        pendingIntentResult?.completeExceptionally(RuntimeException("Superseded by new prompt"))
+        pendingIntentResult = result
+        runCatching {
+            val req = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+            intentSenderLauncher.launch(req)
+        }.onFailure { err ->
+            pendingIntentResult = null
+            result.completeExceptionally(err)
+        }
+        result
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_locked_browser)
+
+        startUrl = intent.getStringExtra(EXTRA_START_URL).orEmpty().trim()
+        siteLabel = intent.getStringExtra(EXTRA_SITE_LABEL).orEmpty().ifBlank { "Web" }
+        blockedTopLevelHosts = intent.getStringArrayListExtra(EXTRA_BLOCKED_HOSTS)?.toList().orEmpty()
+
+        if (!UrlPolicy.isValidStartUrl(startUrl)) {
+            Toast.makeText(this, "Invalid site URL configured", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
+        geckoView = findViewById(R.id.gecko_view)
+        popupContainer = findViewById(R.id.popup_container)
+        popupGeckoView = findViewById(R.id.popup_gecko_view)
+        progressBar = findViewById(R.id.browser_progress)
+        backButton = findViewById(R.id.btn_browser_back)
+        titleText = findViewById(R.id.txt_browser_title)
+
+        titleText.text = siteLabel
+        backButton.isEnabled = false
+        backButton.alpha = 0.4f
+
+        findViewById<ImageButton>(R.id.btn_browser_close).setOnClickListener {
+            finish()
+        }
+        findViewById<ImageButton>(R.id.btn_browser_home).setOnClickListener {
+            closePopupSession()
+            mainSession?.loadUri(startUrl)
+        }
+        findViewById<ImageButton>(R.id.btn_browser_reload).setOnClickListener {
+            val active = popupSession ?: mainSession
+            active?.reload()
+        }
+        backButton.setOnClickListener {
+            handleBackNavigation()
+        }
+        findViewById<ImageButton>(R.id.btn_close_popup).setOnClickListener {
+            closePopupSession()
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackNavigation()
+            }
+        })
+
+        runtime = GeckoRuntimeHolder.getOrCreate(this)
+        runtime.activityDelegate = activityDelegate
+
+        val session = createConfiguredSession(isPopup = false)
+        mainSession = session
+        session.open(runtime)
+        geckoView.setSession(session)
+        session.loadUri(startUrl)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::runtime.isInitialized) {
+            runtime.activityDelegate = activityDelegate
+        }
+        val store = PolicyStore(this)
+        if (store.isLocked() && store.getPolicy().lockOptions.useLockTaskMode && PolicyEnforcer.isDeviceOwner(this)) {
+            val am = getSystemService(ActivityManager::class.java)
+            if (am != null && am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) {
+                runCatching { startLockTask() }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (::runtime.isInitialized && runtime.activityDelegate === activityDelegate) {
+            runtime.activityDelegate = null
+        }
+        pendingIntentResult = null
+        closePopupSession()
+        runCatching { geckoView.releaseSession() }
+        runCatching { mainSession?.close() }
+        mainSession = null
+        super.onDestroy()
+    }
+
+    private fun createConfiguredSession(isPopup: Boolean): GeckoSession {
+        val session = GeckoSession()
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onCanGoBack(session: GeckoSession, canGoBackValue: Boolean) {
+                if (!isPopup) {
+                    canGoBack = canGoBackValue
+                    backButton.isEnabled = canGoBackValue
+                    backButton.alpha = if (canGoBackValue) 1.0f else 0.4f
+                }
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny> {
+                val uri = request.uri
+                if (!UrlPolicy.isAllowedBrowserScheme(uri)) {
+                    Toast.makeText(
+                        this@LockedBrowserActivity,
+                        "External app scheme blocked in DetoxOS",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                if (UrlPolicy.isTopLevelHostBlocked(uri, blockedTopLevelHosts)) {
+                    Toast.makeText(
+                        this@LockedBrowserActivity,
+                        "Site blocked by DetoxOS policy",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession> {
+                if (!UrlPolicy.isAllowedBrowserScheme(uri) ||
+                    UrlPolicy.isTopLevelHostBlocked(uri, blockedTopLevelHosts)
+                ) {
+                    return GeckoResult.fromValue(null)
+                }
+                closePopupSession()
+                // Contract: onNewSession MUST return a newly created, unopened GeckoSession
+                val child = createConfiguredSession(isPopup = true)
+                popupSession = child
+                popupGeckoView.setSession(child)
+                popupContainer.visibility = View.VISIBLE
+                return GeckoResult.fromValue(child)
+            }
+        }
+
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (progress in 1..99) {
+                    progressBar.visibility = View.VISIBLE
+                    progressBar.progress = progress
+                } else {
+                    progressBar.visibility = View.GONE
+                }
+            }
+        }
+
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCloseRequest(session: GeckoSession) {
+                if (isPopup) {
+                    closePopupSession()
+                }
+            }
+        }
+
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                AlertDialog.Builder(this@LockedBrowserActivity)
+                    .setTitle(prompt.title ?: siteLabel)
+                    .setMessage(prompt.message.orEmpty())
+                    .setPositiveButton(android.R.string.ok) { _, _ -> result.complete(prompt.dismiss()) }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                AlertDialog.Builder(this@LockedBrowserActivity)
+                    .setTitle(prompt.title ?: siteLabel)
+                    .setMessage(prompt.message.orEmpty())
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ ->
+                        result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
+            }
+
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val selectable = prompt.choices.filter { !it.disabled && !it.separator }
+                if (selectable.isEmpty()) {
+                    return GeckoResult.fromValue(prompt.dismiss())
+                }
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val labels = selectable.map { it.label }.toTypedArray()
+                AlertDialog.Builder(this@LockedBrowserActivity)
+                    .setTitle(prompt.title ?: "Select")
+                    .setItems(labels) { _, which ->
+                        result.complete(prompt.confirm(selectable[which]))
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
+            }
+
+            override fun onPopupPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.PopupPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val allowed = UrlPolicy.isAllowedBrowserScheme(prompt.targetUri) &&
+                    !UrlPolicy.isTopLevelHostBlocked(prompt.targetUri, blockedTopLevelHosts)
+                return GeckoResult.fromValue(
+                    prompt.confirm(if (allowed) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                )
+            }
+        }
+
+        return session
+    }
+
+    private fun handleBackNavigation() {
+        if (popupSession != null) {
+            closePopupSession()
+            return
+        }
+        if (canGoBack) {
+            mainSession?.goBack()
+        } else {
+            finish()
+        }
+    }
+
+    private fun closePopupSession() {
+        val currentPopup = popupSession ?: return
+        popupSession = null
+        popupContainer.visibility = View.GONE
+        runCatching { popupGeckoView.releaseSession() }
+        runCatching { currentPopup.close() }
+    }
+
+    companion object {
+        const val EXTRA_START_URL = "extra_start_url"
+        const val EXTRA_SITE_LABEL = "extra_site_label"
+        const val EXTRA_BLOCKED_HOSTS = "extra_blocked_hosts"
+    }
+}

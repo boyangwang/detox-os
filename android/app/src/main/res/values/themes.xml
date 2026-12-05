@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DetoxOS" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/detox_bg</item>
+        <item name="android:statusBarColor">@color/detox_bg</item>
+        <item name="android:navigationBarColor">@color/detox_bg</item>
+        <item name="colorPrimary">@color/detox_accent</item>
+        <item name="colorOnPrimary">@color/detox_bg</item>
+        <item name="colorSurface">@color/detox_surface</item>
+        <item name="colorOnSurface">@color/detox_text_primary</item>
+    </style>
+</resources>
