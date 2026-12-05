@@ -27,6 +27,25 @@ object UtilityResolver {
     const val CHROME_PACKAGE = "com.android.chrome"
     const val MIUI_SECURITY_CENTER_PACKAGE = "com.miui.securitycenter"
 
+    val OS_INTERACTION_HELPER_PACKAGES: Set<String> = setOf(
+        MIUI_SECURITY_CENTER_PACKAGE,
+        "com.google.android.documentsui",
+        "com.android.documentsui",
+        "com.android.externalstorage",
+        "com.android.providers.media",
+        "com.android.providers.media.module",
+        "com.android.intentresolver",
+        "com.android.bluetooth",
+        "com.android.nfc",
+        "com.android.captiveportallogin",
+        "com.google.android.captiveportallogin",
+        "com.android.vpndialogs",
+        "com.miui.screenshot",
+        "com.android.printspooler",
+        "com.android.cellbroadcastreceiver",
+        "com.google.android.gsf"
+    )
+
     val CORE_SYSTEM_PROTECTED_PACKAGES: Set<String> = setOf(
         "android",
         "com.detoxos",
@@ -40,19 +59,17 @@ object UtilityResolver {
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
         "com.lbe.security.miui",
-        MIUI_SECURITY_CENTER_PACKAGE,
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
         "com.miui.packageinstaller",
         "com.google.android.gms",
-        "com.google.android.gsf",
         "com.android.vending",
         "com.google.android.webview",
         "com.android.webview",
         "com.google.android.trichromelibrary",
         "com.google.android.ext.services",
         "com.xiaomi.xmsf"
-    )
+    ) + OS_INTERACTION_HELPER_PACKAGES
 
     val LOCK_TASK_SYSTEM_HELPERS: Set<String> = setOf(
         "com.detoxos",
@@ -63,7 +80,7 @@ object UtilityResolver {
         "com.android.server.telecom",
         "com.android.incallui",
         "com.android.phone"
-    )
+    ) + OS_INTERACTION_HELPER_PACKAGES
 
     val KNOWN_BROWSER_PACKAGES: Set<String> = setOf(
         "com.android.chrome",
@@ -85,7 +102,6 @@ object UtilityResolver {
     val EXPLICITLY_BLOCKED_UI_PACKAGES: Set<String> = KNOWN_BROWSER_PACKAGES + setOf(
         "com.android.vending",
         "com.android.settings",
-        "com.miui.securitycenter",
         "com.google.android.youtube",
         "com.google.android.apps.youtube.music"
     )
@@ -254,13 +270,7 @@ object UtilityResolver {
         className.equals("org.chromium.chrome.browser.document.ChromeLauncherActivity", ignoreCase = true) ||
             className.equals("com.google.android.apps.chrome.IntentDispatcher", ignoreCase = true)
 
-    fun isMiuiCrossAppConfirmActivity(className: String): Boolean =
-        className.equals("com.miui.wakepath.ui.ConfirmStartActivity", ignoreCase = true)
-
-    fun isChromeCustomTabOverlay(className: String): Boolean =
-        isTransientDialogOverlay(className)
-
-    fun isTransientDialogOverlay(className: String): Boolean {
+    fun isChromeCustomTabOverlay(className: String): Boolean {
         if (className.isBlank()) return false
         if (className.equals("com.google.android.apps.chrome.Main", ignoreCase = true)) return false
         if (className.contains("Activity", ignoreCase = true)) return false

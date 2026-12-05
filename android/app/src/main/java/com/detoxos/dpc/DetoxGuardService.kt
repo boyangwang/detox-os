@@ -15,7 +15,6 @@ class DetoxGuardService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastRedirectMs = -1000L
     private var inChromeCustomTab = false
-    private var inMiuiConfirmStart = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -27,14 +26,12 @@ class DetoxGuardService : AccessibilityService() {
         val store = PolicyStore(this)
         if (!store.isLocked()) {
             inChromeCustomTab = false
-            inMiuiConfirmStart = false
             return
         }
 
         val policy = store.getPolicy()
         if (!policy.lockOptions.useAccessibilityGuard) {
             inChromeCustomTab = false
-            inMiuiConfirmStart = false
             return
         }
 
@@ -53,30 +50,17 @@ class DetoxGuardService : AccessibilityService() {
         if (pkg in allowed) {
             if (!isOverlayPreservingPackage(pkg, activeIme)) {
                 inChromeCustomTab = false
-                inMiuiConfirmStart = false
             }
             return
         }
 
         val className = event.className?.toString()?.trim().orEmpty()
-        if (pkg == UtilityResolver.MIUI_SECURITY_CENTER_PACKAGE) {
-            if (UtilityResolver.isMiuiCrossAppConfirmActivity(className)) {
-                inMiuiConfirmStart = true
-                return
-            }
-            if (inMiuiConfirmStart && UtilityResolver.isTransientDialogOverlay(className)) {
-                return
-            }
-        }
-
         if (pkg == UtilityResolver.CHROME_PACKAGE && policy.lockOptions.allowChromeCustomTabs) {
             if (UtilityResolver.isChromeCustomTabActivity(className)) {
                 inChromeCustomTab = true
-                inMiuiConfirmStart = false
                 return
             }
             if (UtilityResolver.isChromeLauncherTrampoline(className)) {
-                inMiuiConfirmStart = false
                 return
             }
             if (inChromeCustomTab && UtilityResolver.isChromeCustomTabOverlay(className)) {
@@ -85,7 +69,6 @@ class DetoxGuardService : AccessibilityService() {
         }
 
         inChromeCustomTab = false
-        inMiuiConfirmStart = false
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastRedirectMs < 350L) return
@@ -124,6 +107,12 @@ class DetoxGuardService : AccessibilityService() {
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller",
             "com.lbe.security.miui",
+            UtilityResolver.MIUI_SECURITY_CENTER_PACKAGE,
+            "com.google.android.documentsui",
+            "com.android.documentsui",
+            "com.android.providers.media",
+            "com.android.providers.media.module",
+            "com.android.intentresolver",
             "com.google.android.inputmethod.latin"
         )
     }

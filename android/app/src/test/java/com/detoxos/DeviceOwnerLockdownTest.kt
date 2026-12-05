@@ -168,6 +168,33 @@ class DeviceOwnerLockdownTest {
     }
 
     @Test
+    fun disablingHideUnallowedLauncherAppsUnhidesAllPreviouslyHiddenAppsIncludingUntracked() {
+        val admin = DetoxTestFixtures.enableDeviceOwner(context)
+        val base = DetoxTestFixtures.fullUserPolicy()
+
+        PolicyEnforcer.applyLock(
+            context,
+            base.copy(lockOptions = base.lockOptions.copy(hideUnallowedLauncherApps = true))
+        )
+        assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_YOUTUBE))
+        assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_TIKTOK))
+        assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_MI_BROWSER))
+
+        // Simulate previously-hidden apps that were forgotten in PolicyStore
+        PolicyStore(context).setHiddenPackages(emptySet())
+
+        PolicyEnforcer.applyLock(
+            context,
+            base.copy(lockOptions = base.lockOptions.copy(hideUnallowedLauncherApps = false))
+        )
+        assertTrue(PolicyStore(context).isLocked())
+        assertTrue(um.hasUserRestriction(UserManager.DISALLOW_INSTALL_APPS))
+        assertFalse(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_YOUTUBE))
+        assertFalse(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_TIKTOK))
+        assertFalse(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_MI_BROWSER))
+    }
+
+    @Test
     fun updatingPolicyUnhidesNewlyAllowlistedAppAndAddsToLockTask() {
         val admin = DetoxTestFixtures.enableDeviceOwner(context)
         val extraApp = "com.example.newtool"

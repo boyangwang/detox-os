@@ -157,9 +157,11 @@ class AccessibilityGuardTest {
             assertNull("Expected no redirect for Custom Tab $cls", shadowApp.nextStartedActivity)
         }
 
-        // Transient IME / SystemUI plus in-Custom-Tab dialogs & menus remain allowed
+        // Transient IME / SystemUI / OS pickers plus in-Custom-Tab dialogs & menus remain allowed
         service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_SWIFTKEY_IME))
         service.onAccessibilityEvent(windowChangedEvent("com.android.systemui"))
+        service.onAccessibilityEvent(windowChangedEvent("com.miui.securitycenter"))
+        service.onAccessibilityEvent(windowChangedEvent("com.google.android.documentsui"))
         for (overlayCls in listOf(
             "android.app.AlertDialog",
             "android.widget.PopupWindow\$PopupBackgroundView",
@@ -247,36 +249,39 @@ class AccessibilityGuardTest {
     }
 
     @Test
-    fun lockedGuardAllowsMiuiCrossAppConfirmPromptWhileBlockingMiuiSecurityUi() {
+    fun lockedGuardAllowsOsPickersDialogsAndMiuiSystemServices() {
         val shadowService = Shadows.shadowOf(service)
         val shadowApp = Shadows.shadowOf(app)
-        val miuiSecPkg = "com.miui.securitycenter"
 
-        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg, "com.miui.wakepath.ui.ConfirmStartActivity"))
-        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
-        assertTrue("Expected MIUI ConfirmStartActivity allowed", shadowService.globalActionsPerformed.isEmpty())
-        assertNull(shadowApp.nextStartedActivity)
+        for (helperPkg in UtilityResolver.OS_INTERACTION_HELPER_PACKAGES) {
+            ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+            service.onAccessibilityEvent(windowChangedEvent(helperPkg))
+            ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+            assertTrue("Expected OS helper $helperPkg allowed", shadowService.globalActionsPerformed.isEmpty())
+            assertNull("Expected no redirect for OS helper $helperPkg", shadowApp.nextStartedActivity)
+        }
 
-        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
-        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg, "miuix.appcompat.app.AlertDialog"))
-        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
-        assertTrue("Expected ConfirmStartActivity dialog overlay allowed", shadowService.globalActionsPerformed.isEmpty())
-        assertNull(shadowApp.nextStartedActivity)
-
-        // Full MIUI Security UI stays blocked
-        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
-        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg, "com.miui.securityscan.MainActivity"))
-        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
-        assertEquals(1, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
-        assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
-        shadowApp.clearNextStartedActivities()
-
-        // Bare MIUI Security package without ConfirmStartActivity class is also blocked
-        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
-        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg))
-        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
-        assertEquals(2, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
-        assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+        val blockedPkgs = listOf(
+            DetoxTestFixtures.PKG_MI_BROWSER,
+            "com.android.browser",
+            DetoxTestFixtures.PKG_SETTINGS,
+            DetoxTestFixtures.PKG_PLAY_STORE,
+            DetoxTestFixtures.PKG_YOUTUBE,
+            DetoxPolicy.LARK_INTERNATIONAL_PACKAGE,
+            DetoxPolicy.FEISHU_PACKAGE
+        )
+        blockedPkgs.forEachIndexed { idx, pkg ->
+            ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+            service.onAccessibilityEvent(windowChangedEvent(pkg))
+            ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+            assertEquals(
+                "Expected blocked app $pkg redirected to HOME",
+                idx + 1,
+                shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME }
+            )
+            assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+            shadowApp.clearNextStartedActivities()
+        }
     }
 
     @Suppress("DEPRECATION")

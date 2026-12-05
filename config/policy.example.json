@@ -152,7 +152,7 @@
   "lockOptions": {
     "useLockTaskMode": true,
     "useAccessibilityGuard": true,
-    "hideUnallowedLauncherApps": true,
+    "hideUnallowedLauncherApps": false,
     "allowChromeCustomTabs": true,
     "blockUsbDebugging": false,
     "enableNotificationsInLockTask": true,

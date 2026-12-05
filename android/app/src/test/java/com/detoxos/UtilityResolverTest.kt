@@ -52,7 +52,9 @@ class UtilityResolverTest {
         assertTrue("com.google.android.webview" in protectedPkgs)
         assertTrue("com.google.android.inputmethod.latin" in protectedPkgs)
         assertTrue("com.android.chrome" in protectedPkgs)
-        assertTrue("com.miui.securitycenter" in protectedPkgs)
+        for (helperPkg in UtilityResolver.OS_INTERACTION_HELPER_PACKAGES) {
+            assertTrue("Expected $helperPkg in protectedPkgs", helperPkg in protectedPkgs)
+        }
         assertFalse("com.google.android.youtube" in protectedPkgs)
         assertFalse("com.mi.globalbrowser" in protectedPkgs)
     }
@@ -96,15 +98,20 @@ class UtilityResolverTest {
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in lockTaskPkgs)
         assertFalse("com.android.vending" in lockTaskPkgs)
         assertFalse("com.android.settings" in lockTaskPkgs)
-        assertFalse("com.miui.securitycenter" in lockTaskPkgs)
         assertTrue("com.android.chrome" in lockTaskPkgs)
         assertFalse("com.mi.globalbrowser" in lockTaskPkgs)
+        assertFalse("com.android.browser" in lockTaskPkgs)
+        for (helperPkg in UtilityResolver.OS_INTERACTION_HELPER_PACKAGES) {
+            assertTrue("Expected $helperPkg in lockTaskPkgs", helperPkg in lockTaskPkgs)
+            assertTrue("Expected $helperPkg in guardAllowed", helperPkg in guardAllowed)
+        }
 
         assertFalse(DetoxPolicy.LARK_INTERNATIONAL_PACKAGE in guardAllowed)
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in guardAllowed)
         assertFalse("com.android.vending" in guardAllowed)
         assertFalse("com.android.settings" in guardAllowed)
-        assertFalse("com.miui.securitycenter" in guardAllowed)
+        assertFalse("com.mi.globalbrowser" in guardAllowed)
+        assertFalse("com.android.browser" in guardAllowed)
         assertFalse("com.android.chrome" in guardAllowed)
         assertTrue("com.android.systemui" in guardAllowed)
         assertTrue("com.google.android.inputmethod.latin" in guardAllowed)
