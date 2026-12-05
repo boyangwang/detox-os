@@ -52,6 +52,7 @@ class UtilityResolverTest {
         assertTrue("com.google.android.webview" in protectedPkgs)
         assertTrue("com.google.android.inputmethod.latin" in protectedPkgs)
         assertTrue("com.android.chrome" in protectedPkgs)
+        assertTrue("com.miui.securitycenter" in protectedPkgs)
         assertFalse("com.google.android.youtube" in protectedPkgs)
         assertFalse("com.mi.globalbrowser" in protectedPkgs)
     }
@@ -95,6 +96,7 @@ class UtilityResolverTest {
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in lockTaskPkgs)
         assertFalse("com.android.vending" in lockTaskPkgs)
         assertFalse("com.android.settings" in lockTaskPkgs)
+        assertFalse("com.miui.securitycenter" in lockTaskPkgs)
         assertTrue("com.android.chrome" in lockTaskPkgs)
         assertFalse("com.mi.globalbrowser" in lockTaskPkgs)
 
@@ -102,6 +104,7 @@ class UtilityResolverTest {
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in guardAllowed)
         assertFalse("com.android.vending" in guardAllowed)
         assertFalse("com.android.settings" in guardAllowed)
+        assertFalse("com.miui.securitycenter" in guardAllowed)
         assertFalse("com.android.chrome" in guardAllowed)
         assertTrue("com.android.systemui" in guardAllowed)
         assertTrue("com.google.android.inputmethod.latin" in guardAllowed)

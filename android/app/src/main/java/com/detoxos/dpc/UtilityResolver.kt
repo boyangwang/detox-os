@@ -25,6 +25,7 @@ object UtilityResolver {
     const val KEY_CONTACTS = "contacts"
     const val KEY_MAPS = "maps"
     const val CHROME_PACKAGE = "com.android.chrome"
+    const val MIUI_SECURITY_CENTER_PACKAGE = "com.miui.securitycenter"
 
     val CORE_SYSTEM_PROTECTED_PACKAGES: Set<String> = setOf(
         "android",
@@ -39,6 +40,7 @@ object UtilityResolver {
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
         "com.lbe.security.miui",
+        MIUI_SECURITY_CENTER_PACKAGE,
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
         "com.miui.packageinstaller",
@@ -249,9 +251,16 @@ object UtilityResolver {
     }
 
     fun isChromeLauncherTrampoline(className: String): Boolean =
-        className.equals("org.chromium.chrome.browser.document.ChromeLauncherActivity", ignoreCase = true)
+        className.equals("org.chromium.chrome.browser.document.ChromeLauncherActivity", ignoreCase = true) ||
+            className.equals("com.google.android.apps.chrome.IntentDispatcher", ignoreCase = true)
 
-    fun isChromeCustomTabOverlay(className: String): Boolean {
+    fun isMiuiCrossAppConfirmActivity(className: String): Boolean =
+        className.equals("com.miui.wakepath.ui.ConfirmStartActivity", ignoreCase = true)
+
+    fun isChromeCustomTabOverlay(className: String): Boolean =
+        isTransientDialogOverlay(className)
+
+    fun isTransientDialogOverlay(className: String): Boolean {
         if (className.isBlank()) return false
         if (className.equals("com.google.android.apps.chrome.Main", ignoreCase = true)) return false
         if (className.contains("Activity", ignoreCase = true)) return false

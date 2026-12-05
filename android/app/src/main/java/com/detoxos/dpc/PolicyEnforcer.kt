@@ -65,6 +65,7 @@ object PolicyEnforcer {
             add("com.android.vending")
             add("com.google.android.gms")
             add("com.google.android.gsf")
+            add(UtilityResolver.MIUI_SECURITY_CENTER_PACKAGE)
             if (policy.lockOptions.allowChromeCustomTabs) {
                 add(UtilityResolver.CHROME_PACKAGE)
             }
@@ -136,10 +137,12 @@ object PolicyEnforcer {
             val candidatesToHide = findHideableLauncherAndBrowserPackages(appContext, protectedPackages)
             val nowHidden = mutableSetOf<String>()
 
-            // Unhide anything that was previously hidden but is now allowed/protected
+            // Unhide anything that was previously hidden but is now allowed/protected; preserve still-hidden ones
             for (oldPkg in previouslyHidden) {
                 if (oldPkg in protectedPackages) {
                     runCatching { dpm.setApplicationHidden(admin, oldPkg, false) }
+                } else {
+                    nowHidden.add(oldPkg)
                 }
             }
             for (pkg in candidatesToHide) {
@@ -150,7 +153,7 @@ object PolicyEnforcer {
             }
             store.setHiddenPackages(nowHidden)
         } else {
-            unhideTrackedPackages(dpm, admin, store)
+            unhideTrackedPackages(appContext, dpm, admin, store)
         }
 
         // 7. Auto-grant key runtime permissions to DetoxOS
@@ -208,7 +211,7 @@ object PolicyEnforcer {
         runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }
 
         // Unhide all apps previously hidden by DetoxOS
-        unhideTrackedPackages(dpm, admin, store)
+        unhideTrackedPackages(appContext, dpm, admin, store)
 
         if (durationMinutes > 0) {
             val untilMs = System.currentTimeMillis() + (durationMinutes * 60_000L)
@@ -241,7 +244,7 @@ object PolicyEnforcer {
             }
             runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }
 
-            unhideTrackedPackages(dpm, admin, store)
+            unhideTrackedPackages(appContext, dpm, admin, store)
             val policy = store.getPolicy()
             runCatching { dpm.setUninstallBlocked(admin, appContext.packageName, false) }
             policy.notificationOnlyApps.forEach {
@@ -311,12 +314,23 @@ object PolicyEnforcer {
     }
 
     private fun unhideTrackedPackages(
+        context: Context,
         dpm: DevicePolicyManager,
         admin: ComponentName,
         store: PolicyStore
     ) {
-        val tracked = store.getHiddenPackages()
-        for (pkg in tracked) {
+        val toUnhide = store.getHiddenPackages().toMutableSet()
+        @Suppress("DEPRECATION")
+        val allPackages = runCatching {
+            context.packageManager.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES)
+        }.getOrDefault(emptyList())
+        for (pkgInfo in allPackages) {
+            val pkg = pkgInfo.packageName ?: continue
+            if (runCatching { dpm.isApplicationHidden(admin, pkg) }.getOrDefault(false)) {
+                toUnhide.add(pkg)
+            }
+        }
+        for (pkg in toUnhide) {
             runCatching { dpm.setApplicationHidden(admin, pkg, false) }
         }
         store.setHiddenPackages(emptySet())

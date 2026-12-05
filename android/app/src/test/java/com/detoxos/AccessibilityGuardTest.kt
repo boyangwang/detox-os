@@ -142,6 +142,7 @@ class AccessibilityGuardTest {
 
         val customTabClasses = listOf(
             "org.chromium.chrome.browser.document.ChromeLauncherActivity",
+            "com.google.android.apps.chrome.IntentDispatcher",
             "org.chromium.chrome.browser.customtabs.CustomTabActivity",
             "org.chromium.chrome.browser.customtabs.TranslucentCustomTabActivity",
             "org.chromium.chrome.browser.customtabs.SeparateTaskCustomTabActivity",
@@ -242,6 +243,39 @@ class AccessibilityGuardTest {
         ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
 
         assertEquals(1, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
+        assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+    }
+
+    @Test
+    fun lockedGuardAllowsMiuiCrossAppConfirmPromptWhileBlockingMiuiSecurityUi() {
+        val shadowService = Shadows.shadowOf(service)
+        val shadowApp = Shadows.shadowOf(app)
+        val miuiSecPkg = "com.miui.securitycenter"
+
+        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg, "com.miui.wakepath.ui.ConfirmStartActivity"))
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+        assertTrue("Expected MIUI ConfirmStartActivity allowed", shadowService.globalActionsPerformed.isEmpty())
+        assertNull(shadowApp.nextStartedActivity)
+
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg, "miuix.appcompat.app.AlertDialog"))
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+        assertTrue("Expected ConfirmStartActivity dialog overlay allowed", shadowService.globalActionsPerformed.isEmpty())
+        assertNull(shadowApp.nextStartedActivity)
+
+        // Full MIUI Security UI stays blocked
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg, "com.miui.securityscan.MainActivity"))
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+        assertEquals(1, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
+        assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+        shadowApp.clearNextStartedActivities()
+
+        // Bare MIUI Security package without ConfirmStartActivity class is also blocked
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        service.onAccessibilityEvent(windowChangedEvent(miuiSecPkg))
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+        assertEquals(2, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
         assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
     }
 

@@ -142,6 +142,32 @@ class DeviceOwnerLockdownTest {
     }
 
     @Test
+    fun repeatedApplyLockPreservesHiddenPackagesAndProtectsMiuiSecurityCenter() {
+        val admin = DetoxTestFixtures.enableDeviceOwner(context)
+        val miuiSecPkg = "com.miui.securitycenter"
+        DetoxTestFixtures.installLauncherApp(context, miuiSecPkg, "MIUI Security")
+
+        val policy = DetoxTestFixtures.fullUserPolicy()
+        PolicyEnforcer.applyLock(context, policy)
+        PolicyEnforcer.applyLock(context, policy)
+
+        // MIUI SecurityCenter stays unhidden so CHECK_ALLOW_START_ACTIVITY & ADB confirm work
+        assertFalse(dpm.isApplicationHidden(admin, miuiSecPkg))
+
+        // Previously hidden apps stay hidden and remain tracked across repeated applyLock calls
+        assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_YOUTUBE))
+        assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_MI_BROWSER))
+        val tracked = PolicyStore(context).getHiddenPackages()
+        assertTrue(DetoxTestFixtures.PKG_YOUTUBE in tracked)
+        assertTrue(DetoxTestFixtures.PKG_MI_BROWSER in tracked)
+
+        // Entering maintenance unhides all tracked hidden apps
+        PolicyEnforcer.enterMaintenanceMode(context, durationMinutes = 5)
+        assertFalse(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_YOUTUBE))
+        assertFalse(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_MI_BROWSER))
+    }
+
+    @Test
     fun updatingPolicyUnhidesNewlyAllowlistedAppAndAddsToLockTask() {
         val admin = DetoxTestFixtures.enableDeviceOwner(context)
         val extraApp = "com.example.newtool"
