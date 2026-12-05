@@ -189,6 +189,7 @@ data class LockOptions(
     val useLockTaskMode: Boolean = true,
     val useAccessibilityGuard: Boolean = true,
     val hideUnallowedLauncherApps: Boolean = true,
+    val allowChromeCustomTabs: Boolean = true,
     val blockUsbDebugging: Boolean = false,
     val enableNotificationsInLockTask: Boolean = true,
     val enableOverviewRecentsInLockTask: Boolean = true,
@@ -199,6 +200,7 @@ data class LockOptions(
         put("useLockTaskMode", useLockTaskMode)
         put("useAccessibilityGuard", useAccessibilityGuard)
         put("hideUnallowedLauncherApps", hideUnallowedLauncherApps)
+        put("allowChromeCustomTabs", allowChromeCustomTabs)
         put("blockUsbDebugging", blockUsbDebugging)
         put("enableNotificationsInLockTask", enableNotificationsInLockTask)
         put("enableOverviewRecentsInLockTask", enableOverviewRecentsInLockTask)
@@ -213,6 +215,7 @@ data class LockOptions(
                 useLockTaskMode = obj.optBoolean("useLockTaskMode", true),
                 useAccessibilityGuard = obj.optBoolean("useAccessibilityGuard", true),
                 hideUnallowedLauncherApps = obj.optBoolean("hideUnallowedLauncherApps", true),
+                allowChromeCustomTabs = obj.optBoolean("allowChromeCustomTabs", true),
                 blockUsbDebugging = obj.optBoolean("blockUsbDebugging", false),
                 enableNotificationsInLockTask = obj.optBoolean("enableNotificationsInLockTask", true),
                 enableOverviewRecentsInLockTask = obj.optBoolean("enableOverviewRecentsInLockTask", true),

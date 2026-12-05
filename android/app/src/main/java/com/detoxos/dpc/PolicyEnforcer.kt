@@ -65,6 +65,9 @@ object PolicyEnforcer {
             add("com.android.vending")
             add("com.google.android.gms")
             add("com.google.android.gsf")
+            if (policy.lockOptions.allowChromeCustomTabs) {
+                add(UtilityResolver.CHROME_PACKAGE)
+            }
             activeIme?.let { add(it) }
         }
         ensureVisible.forEach { pkg ->

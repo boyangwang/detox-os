@@ -24,6 +24,7 @@ object UtilityResolver {
     const val KEY_CALCULATOR = "calculator"
     const val KEY_CONTACTS = "contacts"
     const val KEY_MAPS = "maps"
+    const val CHROME_PACKAGE = "com.android.chrome"
 
     val CORE_SYSTEM_PROTECTED_PACKAGES: Set<String> = setOf(
         "android",
@@ -172,6 +173,9 @@ object UtilityResolver {
             addAll(expandRuntimeDependencies(allowed))
             policy.notificationOnlyApps.forEach { add(it.packageName) }
             policy.lockOptions.extraSystemLockTaskPackages.forEach { add(it) }
+            if (policy.lockOptions.allowChromeCustomTabs) {
+                add(CHROME_PACKAGE)
+            }
             activeImePackage?.takeIf { it.isNotBlank() }?.let { add(it) }
             addAll(extraProtected)
         }
@@ -193,12 +197,18 @@ object UtilityResolver {
         result.addAll(runtimeDeps)
         result.addAll(policy.lockOptions.extraSystemLockTaskPackages)
         result.addAll(extraResolvedIncallPackages)
+        if (policy.lockOptions.allowChromeCustomTabs) {
+            result.add(CHROME_PACKAGE)
+        }
 
         // Never allow notification-only apps (e.g. Lark/Feishu) inside Lock Task Mode
         result.removeAll(notificationOnly)
 
         // Never allow blocked UI traps (Play Store, Settings, browsers) unless explicitly allowlisted
         for (blocked in EXPLICITLY_BLOCKED_UI_PACKAGES) {
+            if (blocked == CHROME_PACKAGE && policy.lockOptions.allowChromeCustomTabs) {
+                continue
+            }
             if (blocked !in explicitlyAllowed && blocked !in resolvedUtilityPackages) {
                 result.remove(blocked)
             }
@@ -220,9 +230,35 @@ object UtilityResolver {
         result.add("com.google.android.inputmethod.latin")
         activeImePackage?.takeIf { it.isNotBlank() }?.let { result.add(it) }
 
+        val explicitlyAllowed = policy.allowedApps.mapTo(mutableSetOf()) { it.packageName }
+        if (CHROME_PACKAGE !in explicitlyAllowed) {
+            // Chrome Custom Tabs are checked selectively by class name inside DetoxGuardService
+            result.remove(CHROME_PACKAGE)
+        }
+
         val notificationOnly = policy.notificationOnlyApps.mapTo(mutableSetOf()) { it.packageName }
         result.removeAll(notificationOnly)
         return result
+    }
+
+    fun isChromeCustomTabActivity(className: String): Boolean {
+        if (className.isBlank()) return false
+        return className.contains("CustomTabActivity", ignoreCase = true) ||
+            className.contains("AuthTabActivity", ignoreCase = true) ||
+            className.contains("LightweightFirstRunActivity", ignoreCase = true)
+    }
+
+    fun isChromeLauncherTrampoline(className: String): Boolean =
+        className.equals("org.chromium.chrome.browser.document.ChromeLauncherActivity", ignoreCase = true)
+
+    fun isChromeCustomTabOverlay(className: String): Boolean {
+        if (className.isBlank()) return false
+        if (className.equals("com.google.android.apps.chrome.Main", ignoreCase = true)) return false
+        if (className.contains("Activity", ignoreCase = true)) return false
+        if (className.contains("Tabbed", ignoreCase = true)) return false
+        if (className.contains("Incognito", ignoreCase = true)) return false
+        if (className.endsWith("Launcher", ignoreCase = true)) return false
+        return true
     }
 
     fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean =

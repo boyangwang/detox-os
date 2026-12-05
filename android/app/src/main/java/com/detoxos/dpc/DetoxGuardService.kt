@@ -14,6 +14,7 @@ class DetoxGuardService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastRedirectMs = -1000L
+    private var inChromeCustomTab = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -23,10 +24,16 @@ class DetoxGuardService : AccessibilityService() {
         if (pkg.isEmpty()) return
 
         val store = PolicyStore(this)
-        if (!store.isLocked()) return
+        if (!store.isLocked()) {
+            inChromeCustomTab = false
+            return
+        }
 
         val policy = store.getPolicy()
-        if (!policy.lockOptions.useAccessibilityGuard) return
+        if (!policy.lockOptions.useAccessibilityGuard) {
+            inChromeCustomTab = false
+            return
+        }
 
         val resolvedUtilities = UtilityResolver.resolveUtilities(this, policy.defaultUtilities)
             .mapTo(mutableSetOf()) { it.packageName }
@@ -40,13 +47,34 @@ class DetoxGuardService : AccessibilityService() {
             extraResolvedIncallPackages = extraIncall
         )
 
-        if (pkg in allowed) return
+        if (pkg in allowed) {
+            if (!isOverlayPreservingPackage(pkg, activeIme)) {
+                inChromeCustomTab = false
+            }
+            return
+        }
+
+        val className = event.className?.toString()?.trim().orEmpty()
+        if (pkg == UtilityResolver.CHROME_PACKAGE && policy.lockOptions.allowChromeCustomTabs) {
+            if (UtilityResolver.isChromeCustomTabActivity(className)) {
+                inChromeCustomTab = true
+                return
+            }
+            if (UtilityResolver.isChromeLauncherTrampoline(className)) {
+                return
+            }
+            if (inChromeCustomTab && UtilityResolver.isChromeCustomTabOverlay(className)) {
+                return
+            }
+        }
+
+        inChromeCustomTab = false
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastRedirectMs < 350L) return
         lastRedirectMs = now
 
-        Log.w(TAG, "Blocked non-allowlisted foreground window: $pkg")
+        Log.w(TAG, "Blocked non-allowlisted foreground window: $pkg/$className")
         performGlobalAction(GLOBAL_ACTION_HOME)
         handler.postDelayed({
             runCatching {
@@ -67,7 +95,19 @@ class DetoxGuardService : AccessibilityService() {
         // No-op
     }
 
+    private fun isOverlayPreservingPackage(pkg: String, activeIme: String?): Boolean =
+        pkg in OVERLAY_PRESERVING_PACKAGES || (!activeIme.isNullOrBlank() && pkg == activeIme)
+
     companion object {
         private const val TAG = "DetoxGuardService"
+        private val OVERLAY_PRESERVING_PACKAGES = setOf(
+            "android",
+            "com.android.systemui",
+            "com.google.android.gms",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.lbe.security.miui",
+            "com.google.android.inputmethod.latin"
+        )
     }
 }

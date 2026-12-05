@@ -135,9 +135,122 @@ class AccessibilityGuardTest {
         assertNull(shadowApp.nextStartedActivity)
     }
 
+    @Test
+    fun lockedGuardAllowsChromeCustomTabsAndInTabOverlaysWhileBlockingFullChrome() {
+        val shadowService = Shadows.shadowOf(service)
+        val shadowApp = Shadows.shadowOf(app)
+
+        val customTabClasses = listOf(
+            "org.chromium.chrome.browser.document.ChromeLauncherActivity",
+            "org.chromium.chrome.browser.customtabs.CustomTabActivity",
+            "org.chromium.chrome.browser.customtabs.TranslucentCustomTabActivity",
+            "org.chromium.chrome.browser.customtabs.SeparateTaskCustomTabActivity",
+            "org.chromium.chrome.browser.customtabs.AuthTabActivity",
+            "org.chromium.chrome.browser.firstrun.LightweightFirstRunActivity"
+        )
+        for (cls in customTabClasses) {
+            ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+            service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_CHROME, cls))
+            ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+            assertTrue("Expected Custom Tab class $cls allowed", shadowService.globalActionsPerformed.isEmpty())
+            assertNull("Expected no redirect for Custom Tab $cls", shadowApp.nextStartedActivity)
+        }
+
+        // Transient IME / SystemUI plus in-Custom-Tab dialogs & menus remain allowed
+        service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_SWIFTKEY_IME))
+        service.onAccessibilityEvent(windowChangedEvent("com.android.systemui"))
+        for (overlayCls in listOf(
+            "android.app.AlertDialog",
+            "android.widget.PopupWindow\$PopupBackgroundView",
+            "android.widget.ListView"
+        )) {
+            ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+            service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_CHROME, overlayCls))
+            ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+            assertTrue("Expected overlay $overlayCls allowed in Custom Tab", shadowService.globalActionsPerformed.isEmpty())
+            assertNull(shadowApp.nextStartedActivity)
+        }
+
+        // Launching full Chrome (e.g. "Open in Chrome") from Custom Tab is immediately blocked
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        service.onAccessibilityEvent(
+            windowChangedEvent(
+                DetoxTestFixtures.PKG_CHROME,
+                "org.chromium.chrome.browser.ChromeTabbedActivity"
+            )
+        )
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+        assertEquals(1, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
+        assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+        shadowApp.clearNextStartedActivities()
+
+        // Follow-up Chrome overlay after leaving Custom Tab is also blocked
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_CHROME, "android.app.AlertDialog"))
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+        assertEquals(2, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
+        assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+        shadowApp.clearNextStartedActivities()
+
+        // Returning from Custom Tab -> Tesla clears inChromeCustomTab state
+        service.onAccessibilityEvent(
+            windowChangedEvent(
+                DetoxTestFixtures.PKG_CHROME,
+                "org.chromium.chrome.browser.customtabs.CustomTabActivity"
+            )
+        )
+        service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_TESLA))
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_CHROME, "android.app.AlertDialog"))
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+        assertEquals(3, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
+        shadowApp.clearNextStartedActivities()
+
+        // Other full Chrome activities are always blocked
+        for (fullChromeCls in listOf(
+            "com.google.android.apps.chrome.Main",
+            "org.chromium.chrome.browser.settings.SettingsActivity"
+        )) {
+            val prevCount = shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME }
+            ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+            service.onAccessibilityEvent(windowChangedEvent(DetoxTestFixtures.PKG_CHROME, fullChromeCls))
+            ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+            assertEquals(
+                "Expected full Chrome $fullChromeCls blocked",
+                prevCount + 1,
+                shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME }
+            )
+            assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+            shadowApp.clearNextStartedActivities()
+        }
+    }
+
+    @Test
+    fun lockedGuardBlocksEvenCustomTabsWhenAllowChromeCustomTabsIsFalse() {
+        val shadowService = Shadows.shadowOf(service)
+        val shadowApp = Shadows.shadowOf(app)
+        val store = PolicyStore(context)
+        val base = DetoxTestFixtures.fullUserPolicy()
+        store.savePolicy(base.copy(lockOptions = base.lockOptions.copy(allowChromeCustomTabs = false)))
+
+        service.onAccessibilityEvent(
+            windowChangedEvent(
+                DetoxTestFixtures.PKG_CHROME,
+                "org.chromium.chrome.browser.customtabs.CustomTabActivity"
+            )
+        )
+        ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
+
+        assertEquals(1, shadowService.globalActionsPerformed.count { it == AccessibilityService.GLOBAL_ACTION_HOME })
+        assertEquals(LauncherActivity::class.java.name, shadowApp.nextStartedActivity?.component?.className)
+    }
+
     @Suppress("DEPRECATION")
-    private fun windowChangedEvent(pkg: String): AccessibilityEvent =
+    private fun windowChangedEvent(pkg: String, cls: String? = null): AccessibilityEvent =
         AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
             packageName = pkg
+            if (cls != null) {
+                className = cls
+            }
         }
 }

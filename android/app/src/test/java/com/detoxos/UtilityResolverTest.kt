@@ -51,8 +51,9 @@ class UtilityResolverTest {
         assertTrue("com.google.android.gms" in protectedPkgs)
         assertTrue("com.google.android.webview" in protectedPkgs)
         assertTrue("com.google.android.inputmethod.latin" in protectedPkgs)
+        assertTrue("com.android.chrome" in protectedPkgs)
         assertFalse("com.google.android.youtube" in protectedPkgs)
-        assertFalse("com.android.chrome" in protectedPkgs)
+        assertFalse("com.mi.globalbrowser" in protectedPkgs)
     }
 
     @Test
@@ -94,7 +95,7 @@ class UtilityResolverTest {
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in lockTaskPkgs)
         assertFalse("com.android.vending" in lockTaskPkgs)
         assertFalse("com.android.settings" in lockTaskPkgs)
-        assertFalse("com.android.chrome" in lockTaskPkgs)
+        assertTrue("com.android.chrome" in lockTaskPkgs)
         assertFalse("com.mi.globalbrowser" in lockTaskPkgs)
 
         assertFalse(DetoxPolicy.LARK_INTERNATIONAL_PACKAGE in guardAllowed)
@@ -104,6 +105,31 @@ class UtilityResolverTest {
         assertFalse("com.android.chrome" in guardAllowed)
         assertTrue("com.android.systemui" in guardAllowed)
         assertTrue("com.google.android.inputmethod.latin" in guardAllowed)
+    }
+
+    @Test
+    fun disablingChromeCustomTabsExcludesChromeFromProtectedLockTaskAndGuard() {
+        val strictPolicy = samplePolicy.copy(
+            lockOptions = samplePolicy.lockOptions.copy(allowChromeCustomTabs = false)
+        )
+        val protectedPkgs = UtilityResolver.buildProtectedPackages(
+            policy = strictPolicy,
+            resolvedUtilityPackages = sampleUtilities,
+            activeImePackage = "com.google.android.inputmethod.latin"
+        )
+        val lockTaskPkgs = UtilityResolver.buildLockTaskPackages(
+            policy = strictPolicy,
+            resolvedUtilityPackages = sampleUtilities
+        )
+        val guardAllowed = UtilityResolver.buildAccessibilityAllowedPackages(
+            policy = strictPolicy,
+            resolvedUtilityPackages = sampleUtilities,
+            activeImePackage = "com.google.android.inputmethod.latin"
+        )
+
+        assertFalse("com.android.chrome" in protectedPkgs)
+        assertFalse("com.android.chrome" in lockTaskPkgs)
+        assertFalse("com.android.chrome" in guardAllowed)
     }
 }
 

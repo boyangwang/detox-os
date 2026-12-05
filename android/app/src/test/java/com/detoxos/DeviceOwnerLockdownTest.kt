@@ -57,11 +57,11 @@ class DeviceOwnerLockdownTest {
         assertTrue(result.isSuccess)
         assertTrue(PolicyStore(context).isLocked())
 
-        // Distracting apps & browsers must be hidden and tracked
+        // Distracting apps & non-Chrome browsers must be hidden and tracked; Chrome stays unhidden for Custom Tabs
         assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_YOUTUBE))
         assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_TIKTOK))
-        assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_CHROME))
         assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_MI_BROWSER))
+        assertFalse(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_CHROME))
 
         // Allowed user apps, Gemini companion, GMS, utilities, and Lark/Feishu must stay UNHIDDEN
         for (pkg in listOf(
@@ -97,7 +97,8 @@ class DeviceOwnerLockdownTest {
         assertFalse(DetoxPolicy.FEISHU_PACKAGE in lockTaskPkgs)
         assertFalse(DetoxTestFixtures.PKG_PLAY_STORE in lockTaskPkgs)
         assertFalse(DetoxTestFixtures.PKG_SETTINGS in lockTaskPkgs)
-        assertFalse(DetoxTestFixtures.PKG_CHROME in lockTaskPkgs)
+        assertTrue(DetoxTestFixtures.PKG_CHROME in lockTaskPkgs)
+        assertFalse(DetoxTestFixtures.PKG_MI_BROWSER in lockTaskPkgs)
         assertFalse(DetoxTestFixtures.PKG_YOUTUBE in lockTaskPkgs)
 
         // Uninstall protection for DetoxOS + Lark + Feishu
@@ -121,6 +122,23 @@ class DeviceOwnerLockdownTest {
 
         // Only DetoxOS permitted for Accessibility Services
         assertEquals(listOf("com.detoxos"), dpm.getPermittedAccessibilityServices(admin))
+    }
+
+    @Test
+    fun disablingChromeCustomTabsHidesChromeAndReenablingUnhidesIt() {
+        val admin = DetoxTestFixtures.enableDeviceOwner(context)
+        val base = DetoxTestFixtures.fullUserPolicy()
+        val strictPolicy = base.copy(
+            lockOptions = base.lockOptions.copy(allowChromeCustomTabs = false)
+        )
+
+        PolicyEnforcer.applyLock(context, strictPolicy)
+        assertTrue(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_CHROME))
+        assertFalse(DetoxTestFixtures.PKG_CHROME in dpm.getLockTaskPackages(admin))
+
+        PolicyEnforcer.applyLock(context, base)
+        assertFalse(dpm.isApplicationHidden(admin, DetoxTestFixtures.PKG_CHROME))
+        assertTrue(DetoxTestFixtures.PKG_CHROME in dpm.getLockTaskPackages(admin))
     }
 
     @Test

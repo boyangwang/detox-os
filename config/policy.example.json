@@ -153,6 +153,7 @@
     "useLockTaskMode": true,
     "useAccessibilityGuard": true,
     "hideUnallowedLauncherApps": true,
+    "allowChromeCustomTabs": true,
     "blockUsbDebugging": false,
     "enableNotificationsInLockTask": true,
     "enableOverviewRecentsInLockTask": true,
