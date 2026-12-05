@@ -71,7 +71,7 @@ class DetoxCtlTests(unittest.TestCase):
                 detoxctl.cached_release_apk_path = orig_cached
                 detoxctl.download_release_apk = orig_dl
 
-    def test_run_device_verification_checks_owner_guards_apps_and_simulated_alerts(self):
+    def test_run_device_verification_checks_owner_lockdown_guards_and_alerts(self):
         class FakeProc:
             def __init__(self, stdout: str):
                 self.stdout = stdout
@@ -79,12 +79,37 @@ class DetoxCtlTests(unittest.TestCase):
                 self.returncode = 0
 
         class FakeClient:
-            def __init__(self, fail_chat_suppression: bool = False):
+            def __init__(
+                self,
+                fail_chat_suppression: bool = False,
+                unpin_home: bool = False,
+                leak_lark_lock_task: bool = False,
+            ):
                 self.fail_chat_suppression = fail_chat_suppression
+                self.unpin_home = unpin_home
+                self.leak_lark_lock_task = leak_lark_lock_task
 
             def shell(self, cmd: str, check: bool = True):
                 if cmd == "dumpsys device_policy":
-                    return FakeProc(f"Device Owner: ComponentInfo{{{detoxctl.ADMIN_COMPONENT}}}")
+                    lt_pkgs = ["com.detoxos", detoxctl.TESLA_PACKAGE]
+                    if self.leak_lark_lock_task:
+                        lt_pkgs.append(detoxctl.LARK_PACKAGE)
+                    return FakeProc(
+                        f"Device Owner: ComponentInfo{{{detoxctl.ADMIN_COMPONENT}}}\n"
+                        f"mLockTaskPackages:\n  User 0: [{', '.join(lt_pkgs)}]\n"
+                    )
+                if "resolve-activity" in cmd and "HOME" in cmd:
+                    if self.unpin_home:
+                        return FakeProc("priority=0\ncom.miui.home/.launcher.Launcher")
+                    return FakeProc("priority=1000\ncom.detoxos/.ui.LauncherActivity")
+                if cmd == "dumpsys user":
+                    return FakeProc(
+                        "Restrictions:\n"
+                        "  no_install_apps\n"
+                        "  no_uninstall_apps\n"
+                        "  no_safe_boot\n"
+                        "  no_factory_reset\n"
+                    )
                 if cmd == "settings get secure enabled_notification_listeners":
                     return FakeProc(detoxctl.LISTENER_COMPONENT)
                 if cmd == "settings get secure enabled_accessibility_services":
@@ -127,6 +152,14 @@ class DetoxCtlTests(unittest.TestCase):
         passed_bad, bad_results = detoxctl.run_device_verification(FakeClient(fail_chat_suppression=True), "tok")
         self.assertFalse(passed_bad)
         self.assertTrue(any(not ok and "Lark regular chat" in name for name, ok, _ in bad_results))
+
+        passed_home, home_results = detoxctl.run_device_verification(FakeClient(unpin_home=True), "tok")
+        self.assertFalse(passed_home)
+        self.assertTrue(any(not ok and "Default Home" in name for name, ok, _ in home_results))
+
+        passed_lt, lt_results = detoxctl.run_device_verification(FakeClient(leak_lark_lock_task=True), "tok")
+        self.assertFalse(passed_lt)
+        self.assertTrue(any(not ok and "LockTask whitelist" in name for name, ok, _ in lt_results))
 
     def test_validate_policy_rejects_bad_url_and_bad_regex(self):
         bad = {

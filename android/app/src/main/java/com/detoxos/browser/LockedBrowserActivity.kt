@@ -343,54 +343,24 @@ class LockedBrowserActivity : AppCompatActivity() {
         explicitPkg: String?,
         fallbackUrl: String?
     ) {
-        val targetIntent = runCatching {
-            if (uri.startsWith("intent:", ignoreCase = true)) {
-                Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
-            } else {
-                Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+        when (
+            val outcome = ExternalNavigationHandler.handle(
+                context = this,
+                uri = uri,
+                explicitPkg = explicitPkg,
+                fallbackUrl = fallbackUrl,
+                allowedExternalPackages = allowedExternalPackages
+            )
+        ) {
+            is ExternalLaunchOutcome.Launched -> Unit
+            is ExternalLaunchOutcome.LoadFallback -> session.loadUri(outcome.fallbackUrl)
+            is ExternalLaunchOutcome.Blocked -> {
+                Toast.makeText(
+                    this,
+                    "App link blocked (target not on DetoxOS allowlist)",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
-        }.getOrNull()
-
-        if (targetIntent == null) {
-            if (fallbackUrl != null) session.loadUri(fallbackUrl)
-            return
-        }
-
-        targetIntent.addCategory(Intent.CATEGORY_BROWSABLE)
-        targetIntent.component = null
-        targetIntent.selector = null
-        targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        if (explicitPkg != null) {
-            if (explicitPkg !in allowedExternalPackages) {
-                if (fallbackUrl != null) session.loadUri(fallbackUrl)
-                return
-            }
-            targetIntent.setPackage(explicitPkg)
-        }
-
-        val pm = packageManager
-        val matchingAllowedPkg = pm.queryIntentActivities(targetIntent, PackageManager.MATCH_DEFAULT_ONLY)
-            .mapNotNull { it.activityInfo?.packageName }
-            .firstOrNull { it in allowedExternalPackages }
-
-        if (matchingAllowedPkg != null) {
-            targetIntent.setPackage(matchingAllowedPkg)
-            val launched = runCatching {
-                startActivity(targetIntent)
-                true
-            }.getOrDefault(false)
-            if (launched) return
-        }
-
-        if (fallbackUrl != null) {
-            session.loadUri(fallbackUrl)
-        } else {
-            Toast.makeText(
-                this,
-                "App link blocked (target not on DetoxOS allowlist)",
-                Toast.LENGTH_SHORT
-            ).show()
         }
     }
 

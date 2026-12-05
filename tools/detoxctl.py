@@ -791,11 +791,60 @@ def run_device_verification(
 
     status = client.send_admin_command("STATUS", string_extras={"token": token})
     status_ok = bool(status.get("ok"))
+    is_locked = bool(status.get("isLocked"))
     checks.append((
         "DetoxOS STATUS command",
         status_ok,
-        f"locked={status.get('isLocked')}, apps={status.get('allowedAppCount')}, sites={status.get('allowedWebsiteCount')}",
+        f"locked={is_locked}, apps={status.get('allowedAppCount')}, sites={status.get('allowedWebsiteCount')}",
     ))
+
+    if is_locked:
+        home_out = client.shell(
+            "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME",
+            check=False,
+        ).stdout.strip()
+        home_pinned = (
+            "com.detoxos/.ui.LauncherActivity" in home_out
+            or "com.detoxos/com.detoxos.ui.LauncherActivity" in home_out
+        )
+        checks.append((
+            "Default Home pinned to Detox Launcher",
+            home_pinned,
+            home_out or "No Home activity resolved",
+        ))
+
+        lock_task_match = re.search(
+            r"(?:m?LockTaskPackages[^\n]*\n(?:[ \t]+[^\n]+\n)*|m?LockTaskPackages\s*=\s*\[[^\]]*\])",
+            dpm_out,
+            flags=re.IGNORECASE,
+        )
+        lock_task_section = lock_task_match.group(0) if lock_task_match else ""
+        lock_task_has_detox = "com.detoxos" in lock_task_section
+        lock_task_excludes_chat = (
+            lock_task_has_detox
+            and LARK_PACKAGE not in lock_task_section
+            and FEISHU_PACKAGE not in lock_task_section
+        )
+        checks.append((
+            "LockTask whitelist allows DetoxOS & excludes Lark/Feishu",
+            lock_task_excludes_chat,
+            "Verified" if lock_task_excludes_chat else f"Unexpected LockTask section: {lock_task_section.strip()!r}",
+        ))
+
+        user_out = client.shell("dumpsys user", check=False).stdout
+        combined_restrictions = user_out + "\n" + dpm_out
+        required_restrictions = (
+            "no_install_apps",
+            "no_uninstall_apps",
+            "no_safe_boot",
+            "no_factory_reset",
+        )
+        missing_restrictions = [r for r in required_restrictions if r not in combined_restrictions]
+        checks.append((
+            "Device Owner tamper restrictions active",
+            len(missing_restrictions) == 0,
+            "All active" if not missing_restrictions else f"Missing: {', '.join(missing_restrictions)}",
+        ))
 
     doze_out = client.shell("dumpsys deviceidle whitelist", check=False).stdout
     important_pkgs: list[str] = [

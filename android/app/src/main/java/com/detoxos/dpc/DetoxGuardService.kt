@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.detoxos.storage.PolicyStore
@@ -12,7 +13,7 @@ import com.detoxos.ui.LauncherActivity
 class DetoxGuardService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private var lastRedirectMs = 0L
+    private var lastRedirectMs = -1000L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -41,7 +42,7 @@ class DetoxGuardService : AccessibilityService() {
 
         if (pkg in allowed) return
 
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (now - lastRedirectMs < 350L) return
         lastRedirectMs = now
 

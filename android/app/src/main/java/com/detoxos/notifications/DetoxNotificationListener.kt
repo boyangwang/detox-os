@@ -11,7 +11,7 @@ import com.detoxos.storage.AlertHistoryStore
 import com.detoxos.storage.PolicyStore
 import java.util.UUID
 
-class DetoxNotificationListener : NotificationListenerService() {
+open class DetoxNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -135,7 +135,7 @@ class DetoxNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun resolveChannelName(key: String): String? = runCatching {
+    protected open fun resolveChannelName(key: String): String? = runCatching {
         val ranking = Ranking()
         if (currentRanking?.getRanking(key, ranking) == true) {
             ranking.channel?.name?.toString()
@@ -144,7 +144,7 @@ class DetoxNotificationListener : NotificationListenerService() {
         }
     }.getOrNull()
 
-    private fun cancelSafe(key: String) {
+    protected open fun cancelSafe(key: String) {
         runCatching { cancelNotification(key) }
             .onFailure { Log.w(TAG, "cancelNotification failed: ${it.message}") }
     }
