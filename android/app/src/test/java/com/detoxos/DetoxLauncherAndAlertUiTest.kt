@@ -64,6 +64,18 @@ class DetoxLauncherAndAlertUiTest {
         val recycler = activity.findViewById<RecyclerView>(R.id.recycler_launcher)
         layoutRecycler(recycler)
 
+        // Collapsed view shows top 6 apps + More apps toggle + Web section immediately
+        val collapsedTitles = (0 until recycler.childCount).mapNotNull { idx ->
+            recycler.getChildAt(idx).findViewById<TextView?>(R.id.txt_item_title)?.text?.toString()
+        }
+        assertTrue(collapsedTitles.any { it.startsWith("More apps (") })
+        assertTrue(collapsedTitles.any { it == "REKOOP Asia" })
+        assertEquals(8, collapsedTitles.size)
+
+        // Expand More apps to see the rest of the allowlist
+        findRowContaining(recycler, "More apps (")!!.performClick()
+        layoutRecycler(recycler)
+
         val renderedTitles = (0 until recycler.childCount).mapNotNull { idx ->
             recycler.getChildAt(idx).findViewById<TextView?>(R.id.txt_item_title)?.text?.toString()
         }
@@ -168,25 +180,32 @@ class DetoxLauncherAndAlertUiTest {
         val recycler = activity.findViewById<RecyclerView>(R.id.recycler_launcher)
         layoutRecycler(recycler)
 
-        findRowContaining(recycler, "Tesla")!!.performClick()
+        // Expand More apps, tap Tesla -> auto-collapses and pushes Tesla to top 1
+        findRowContaining(recycler, "More apps (")!!.performClick()
         layoutRecycler(recycler)
-        findRowContaining(recycler, "Claude")!!.performClick()
+        findRowContaining(recycler, "Tesla")!!.performClick()
         layoutRecycler(recycler)
 
         var rowTitles = (0 until recycler.childCount).mapNotNull { idx ->
             recycler.getChildAt(idx).findViewById<TextView?>(R.id.txt_item_title)?.text?.toString()
         }
-        assertEquals("Claude", rowTitles[0])
-        assertEquals("Tesla", rowTitles[1])
+        assertEquals("Tesla", rowTitles[0])
+        assertTrue(rowTitles.any { it.startsWith("More apps (") })
+        assertTrue(rowTitles.any { it == "REKOOP Asia" })
 
-        findRowContaining(recycler, "REKOOP Asia")!!.performClick()
+        // Expand More apps, tap Claude -> auto-collapses and pushes Claude to row 0, Tesla to row 1
+        findRowContaining(recycler, "More apps (")!!.performClick()
         layoutRecycler(recycler)
+        findRowContaining(recycler, "Claude")!!.performClick()
+        layoutRecycler(recycler)
+
         rowTitles = (0 until recycler.childCount).mapNotNull { idx ->
             recycler.getChildAt(idx).findViewById<TextView?>(R.id.txt_item_title)?.text?.toString()
         }
-        assertEquals("REKOOP Asia", rowTitles[0])
-        assertEquals("Claude", rowTitles[1])
-        assertEquals("Tesla", rowTitles[2])
+        assertEquals("Claude", rowTitles[0])
+        assertEquals("Tesla", rowTitles[1])
+        assertTrue(rowTitles.any { it.startsWith("More apps (") })
+        assertEquals("REKOOP Asia", rowTitles.last())
     }
 
     private fun layoutRecycler(rv: RecyclerView) {

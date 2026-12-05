@@ -39,6 +39,7 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var alertsButton: Button
     private lateinit var controlsButton: Button
     private lateinit var adapter: LauncherAdapter
+    private var moreAppsExpanded: Boolean = false
 
     private val alertReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -93,6 +94,7 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        moreAppsExpanded = false
         refreshUi()
         if (adapter.itemCount > 0) {
             recyclerView.scrollToPosition(0)
@@ -140,7 +142,8 @@ class LauncherActivity : AppCompatActivity() {
             showUninstalledHints = !isLocked,
             isPackageInstalled = { pkg -> UtilityResolver.isPackageInstalled(packageManager, pkg) },
             resolveAppLabel = { pkg -> resolveAppLabel(packageManager, pkg) },
-            lastActivatedMs = store.getLastActivatedMap()
+            lastActivatedMs = store.getLastActivatedMap(),
+            expandMoreApps = moreAppsExpanded
         )
         adapter.submitList(items)
         refreshAlertsBadge()
@@ -170,6 +173,7 @@ class LauncherActivity : AppCompatActivity() {
                     return
                 }
                 PolicyStore(this).recordActivated(LauncherItemBuilder.appKey(item.packageName))
+                moreAppsExpanded = false
                 refreshUi()
                 launchPackageSafely(item.packageName, item.utilityKey)
             }
@@ -185,6 +189,10 @@ class LauncherActivity : AppCompatActivity() {
                     )
                 }
                 startActivity(intent)
+            }
+            is LauncherItem.AppListToggle -> {
+                moreAppsExpanded = !moreAppsExpanded
+                refreshUi()
             }
         }
     }
@@ -258,7 +266,7 @@ class LauncherActivity : AppCompatActivity() {
 
         override fun getItemViewType(position: Int): Int = when (items[position]) {
             is LauncherItem.SectionHeader -> VIEW_TYPE_HEADER
-            is LauncherItem.AppEntry, is LauncherItem.WebsiteEntry -> VIEW_TYPE_ROW
+            is LauncherItem.AppEntry, is LauncherItem.WebsiteEntry, is LauncherItem.AppListToggle -> VIEW_TYPE_ROW
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -284,6 +292,11 @@ class LauncherActivity : AppCompatActivity() {
                     title = item.site.label,
                     tag = "WEB",
                     dimmed = false
+                ) { onClick(item) }
+                is LauncherItem.AppListToggle -> (holder as RowVH).bind(
+                    title = if (item.expanded) "Show fewer apps" else "More apps (${item.hiddenCount})",
+                    tag = if (item.expanded) "HIDE ▴" else "SHOW ▾",
+                    dimmed = true
                 ) { onClick(item) }
             }
         }

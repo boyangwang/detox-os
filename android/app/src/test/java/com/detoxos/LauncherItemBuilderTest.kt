@@ -65,7 +65,8 @@ class LauncherItemBuilderTest {
             resolvedUtilities = utilities,
             showUninstalledHints = false,
             isPackageInstalled = { it in installed },
-            resolveAppLabel = { null }
+            resolveAppLabel = { null },
+            expandMoreApps = true
         )
 
         val appEntries = items.filterIsInstance<LauncherItem.AppEntry>()
@@ -98,7 +99,8 @@ class LauncherItemBuilderTest {
             resolvedUtilities = utilities,
             showUninstalledHints = true,
             isPackageInstalled = { it in installed },
-            resolveAppLabel = { null }
+            resolveAppLabel = { null },
+            expandMoreApps = true
         ).filterIsInstance<LauncherItem.AppEntry>()
 
         val fitnessHint = unlockedItems.firstOrNull { it.packageName == "com.innovatise.fitnessfirst" }
@@ -108,38 +110,64 @@ class LauncherItemBuilderTest {
     }
 
     @Test
-    fun sortsRecentlyActivatedAppsUtilitiesAndWebsitesToTop() {
+    fun sortsRecentlyActivatedAppsToTopAndCollapsesOverflowAboveWebSection() {
         val installed = setOf(
             "com.teslamotors.tesla",
             "com.openai.chatgpt",
             "com.anthropic.claude"
         )
-        val site = fullUserPolicy.allowedWebsites.first()
         val lastActivated = mapOf(
             LauncherItemBuilder.appKey("com.anthropic.claude") to 300L,
-            LauncherItemBuilder.websiteKey(site) to 200L,
+            LauncherItemBuilder.appKey("com.openai.chatgpt") to 200L,
             LauncherItemBuilder.appKey("com.android.camera") to 100L
         )
 
-        val items = LauncherItemBuilder.build(
+        val collapsedItems = LauncherItemBuilder.build(
             policy = fullUserPolicy,
             resolvedUtilities = utilities,
             showUninstalledHints = false,
             isPackageInstalled = { it in installed },
             resolveAppLabel = { null },
-            lastActivatedMs = lastActivated
+            lastActivatedMs = lastActivated,
+            expandMoreApps = false
         )
 
-        val labels = items.mapNotNull {
-            when (it) {
-                is LauncherItem.AppEntry -> it.label
-                is LauncherItem.WebsiteEntry -> it.site.label
-                is LauncherItem.SectionHeader -> null
+        val collapsedApps = collapsedItems.filterIsInstance<LauncherItem.AppEntry>()
+        assertEquals(6, collapsedApps.size)
+        assertEquals(
+            listOf("Claude", "ChatGPT", "Camera", "Phone", "Messages", "Calculator"),
+            collapsedApps.map { it.label }
+        )
+        val toggle = collapsedItems.filterIsInstance<LauncherItem.AppListToggle>().single()
+        assertEquals(3, toggle.hiddenCount)
+        assertFalse(toggle.expanded)
+        assertEquals(
+            listOf("Claude", "ChatGPT", "Camera", "Phone", "Messages", "Calculator", "TOGGLE", "Web", "REKOOP Asia"),
+            collapsedItems.map {
+                when (it) {
+                    is LauncherItem.AppEntry -> it.label
+                    is LauncherItem.AppListToggle -> "TOGGLE"
+                    is LauncherItem.SectionHeader -> it.title
+                    is LauncherItem.WebsiteEntry -> it.site.label
+                }
             }
-        }
-        assertEquals(listOf("Claude", "REKOOP Asia", "Camera"), labels.take(3))
-        // Unactivated items preserve their original relative order after promoted items
-        val remaining = labels.drop(3)
-        assertEquals(listOf("Phone", "Messages", "Calculator", "Contacts", "Maps", "Tesla", "ChatGPT"), remaining)
+        )
+
+        val expandedItems = LauncherItemBuilder.build(
+            policy = fullUserPolicy,
+            resolvedUtilities = utilities,
+            showUninstalledHints = false,
+            isPackageInstalled = { it in installed },
+            resolveAppLabel = { null },
+            lastActivatedMs = lastActivated,
+            expandMoreApps = true
+        )
+        val expandedToggle = expandedItems.filterIsInstance<LauncherItem.AppListToggle>().single()
+        assertTrue(expandedToggle.expanded)
+        assertEquals(
+            listOf("Claude", "ChatGPT", "Camera", "Phone", "Messages", "Calculator", "Contacts", "Maps", "Tesla"),
+            expandedItems.filterIsInstance<LauncherItem.AppEntry>().map { it.label }
+        )
+        assertEquals("REKOOP Asia", (expandedItems.last() as LauncherItem.WebsiteEntry).site.label)
     }
 }

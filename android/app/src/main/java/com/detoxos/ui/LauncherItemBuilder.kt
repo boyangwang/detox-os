@@ -14,9 +14,12 @@ sealed class LauncherItem {
     ) : LauncherItem()
 
     data class WebsiteEntry(val site: AllowedWebsite) : LauncherItem()
+    data class AppListToggle(val hiddenCount: Int, val expanded: Boolean) : LauncherItem()
 }
 
 object LauncherItemBuilder {
+
+    const val DEFAULT_COLLAPSED_APP_LIMIT = 6
 
     fun appKey(packageName: String): String = "app:$packageName"
 
@@ -28,7 +31,9 @@ object LauncherItemBuilder {
         showUninstalledHints: Boolean,
         isPackageInstalled: (String) -> Boolean,
         resolveAppLabel: (String) -> String?,
-        lastActivatedMs: Map<String, Long> = emptyMap()
+        lastActivatedMs: Map<String, Long> = emptyMap(),
+        expandMoreApps: Boolean = false,
+        collapsedAppLimit: Int = DEFAULT_COLLAPSED_APP_LIMIT
     ): List<LauncherItem> {
         val seenPackages = mutableSetOf<String>()
         val notificationOnlyPackages = policy.notificationOnlyApps.mapTo(mutableSetOf()) { it.packageName }
@@ -72,38 +77,51 @@ object LauncherItemBuilder {
         // 3. Allowed Websites
         val websiteEntries = policy.allowedWebsites.map { LauncherItem.WebsiteEntry(it) }
 
-        val activated = mutableListOf<Triple<LauncherItem, Long, Int>>()
+        val activatedApps = mutableListOf<Triple<LauncherItem.AppEntry, Long, Int>>()
         val unactivatedApps = mutableListOf<LauncherItem.AppEntry>()
-        val unactivatedWebsites = mutableListOf<LauncherItem.WebsiteEntry>()
-        var orderIdx = 0
-
-        for (entry in appEntries) {
+        appEntries.forEachIndexed { idx, entry ->
             val ts = if (entry.installed) lastActivatedMs[appKey(entry.packageName)] ?: 0L else 0L
             if (ts > 0L) {
-                activated.add(Triple(entry, ts, orderIdx++))
+                activatedApps.add(Triple(entry, ts, idx))
             } else {
                 unactivatedApps.add(entry)
             }
         }
+        activatedApps.sortWith(compareByDescending<Triple<LauncherItem.AppEntry, Long, Int>> { it.second }.thenBy { it.third })
+        val sortedApps = activatedApps.map { it.first } + unactivatedApps
 
-        for (entry in websiteEntries) {
+        val activatedWebsites = mutableListOf<Triple<LauncherItem.WebsiteEntry, Long, Int>>()
+        val unactivatedWebsites = mutableListOf<LauncherItem.WebsiteEntry>()
+        websiteEntries.forEachIndexed { idx, entry ->
             val ts = lastActivatedMs[websiteKey(entry.site)] ?: 0L
             if (ts > 0L) {
-                activated.add(Triple(entry, ts, orderIdx++))
+                activatedWebsites.add(Triple(entry, ts, idx))
             } else {
                 unactivatedWebsites.add(entry)
             }
         }
-
-        activated.sortWith(compareByDescending<Triple<LauncherItem, Long, Int>> { it.second }.thenBy { it.third })
+        activatedWebsites.sortWith(compareByDescending<Triple<LauncherItem.WebsiteEntry, Long, Int>> { it.second }.thenBy { it.third })
+        val sortedWebsites = activatedWebsites.map { it.first } + unactivatedWebsites
 
         val items = mutableListOf<LauncherItem>()
-        activated.forEach { items.add(it.first) }
-        items.addAll(unactivatedApps)
+        if (collapsedAppLimit > 0 && sortedApps.size > collapsedAppLimit) {
+            items.addAll(sortedApps.take(collapsedAppLimit))
+            items.add(
+                LauncherItem.AppListToggle(
+                    hiddenCount = sortedApps.size - collapsedAppLimit,
+                    expanded = expandMoreApps
+                )
+            )
+            if (expandMoreApps) {
+                items.addAll(sortedApps.drop(collapsedAppLimit))
+            }
+        } else {
+            items.addAll(sortedApps)
+        }
 
-        if (unactivatedWebsites.isNotEmpty()) {
+        if (sortedWebsites.isNotEmpty()) {
             items.add(LauncherItem.SectionHeader("Web"))
-            items.addAll(unactivatedWebsites)
+            items.addAll(sortedWebsites)
         }
 
         if (items.isEmpty()) {
